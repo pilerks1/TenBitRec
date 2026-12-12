@@ -2,6 +2,8 @@
 
 TenBitRec is one Android module. Kotlin sources start at `app/src/main/java/com/pilerks1/tenbitrec/` (abbreviated below) with three package roots: `ui`, `camera`, and `data`. CameraX owns preview and recording. A Camera2 layer, independent of CameraX, describes the hardware and compiles manual-control requests that CameraX submits through Camera2 interop.
 
+A RAW still mode with a GPU (Vulkan) engine is planned; its target architecture is in [raw-still-pipeline.md](raw-still-pipeline.md). Rules move from there into this document as each part lands.
+
 ## Source map
 
 | Responsibility | Location |
