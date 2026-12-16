@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 object CameraSliderScales {
-    private const val MAX_ISO_LIVE_LABEL = "99999"
+    private const val MAX_ISO_LIVE_LABEL = "999999"
     /** Live readout shown while a value is unavailable. */
     const val UNAVAILABLE_LABEL = "—"
 

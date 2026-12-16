@@ -102,8 +102,8 @@ object CameraCapabilitiesReader {
 
         val tonemapModes = camera2Info[CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES]
         return CameraCapabilities(
-            isoRange = if (extendManualRanges) Range(16, 25600) else isoRange,
-            postRawSensitivityBoostRange = if (extendManualRanges) Range(10, 6400) else postRawSensitivityBoostRange,
+            isoRange = if (extendManualRanges) Range(6, 102400) else isoRange,
+            postRawSensitivityBoostRange = if (extendManualRanges) Range(10, 12800) else postRawSensitivityBoostRange,
             // 1/32768 second rounded to the nearest nanosecond, through 1 second.
             ssRangeNanos = if (extendManualRanges) Range(30_518L, NANOS_PER_SECOND) else ssRange,
             evRange = evRange,
