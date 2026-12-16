@@ -10,17 +10,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
 
-/** The app's single dark Material 3 theme; dynamic color swaps in the wallpaper palette. Press ripples are off app-wide. */
+/**
+ * The app's single dark Material 3 theme; dynamic color swaps in the wallpaper palette. Press ripples are off app-wide.
+ * Primary is two tonal steps darker than Material's dark default (tone 60 instead of 80) so accents read as theme
+ * color; onPrimary moves from tone 20 to 10 to keep text on primary-filled controls readable.
+ */
 @Composable
 fun AppTheme(dynamicColor: Boolean, content: @Composable () -> Unit) {
-    val baseScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        dynamicDarkColorScheme(LocalContext.current)
-    } else darkColorScheme()
-    MaterialTheme(colorScheme = baseScheme.copy(background = Color.Black, surface = Color.Black)) {
+    val dynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val baseScheme = if (dynamic) dynamicDarkColorScheme(LocalContext.current) else darkColorScheme()
+    val primary = if (dynamic) colorResource(android.R.color.system_accent1_400) else BASELINE_PRIMARY_60
+    val onPrimary = if (dynamic) colorResource(android.R.color.system_accent1_900) else BASELINE_PRIMARY_10
+    MaterialTheme(
+        colorScheme = baseScheme.copy(
+            primary = primary,
+            onPrimary = onPrimary,
+            background = Color.Black,
+            surface = Color.Black
+        )
+    ) {
         CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
     }
 }
+
+/** Material 3 baseline primary palette, tones 60 and 10. */
+private val BASELINE_PRIMARY_60 = Color(0xFF9A82DB)
+private val BASELINE_PRIMARY_10 = Color(0xFF21005D)
 
 /** Material's standard color for disabled text and icons. */
 val ColorScheme.disabledContent: Color get() = onSurface.copy(alpha = 0.38f)

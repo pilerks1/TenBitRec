@@ -35,10 +35,12 @@ internal class TemporaryMeteringMonitor(private val flags: Int, private val afte
     private val stableSince = LongArray(COMPONENTS.size) { NONE }
     private val searchingSince = LongArray(COMPONENTS.size) { NONE }
     private var armed = false
+    private var firstFrameAt = NONE
 
     fun shouldCancel(frame: CameraFrameMetadata): Boolean {
         if (frame.frameNumber <= afterFrame) return false
         val now = frame.receivedAtElapsedNanos
+        if (firstFrameAt == NONE) firstFrameAt = now
         var anyReported = false
         var allStable = true
         var cancel = false
@@ -63,7 +65,8 @@ internal class TemporaryMeteringMonitor(private val flags: Int, private val afte
         }
         if (!anyReported) return false
         if (!armed) {
-            armed = allStable
+            // Scene motion right after the tap can keep 3A from settling; arm anyway after the settle window.
+            armed = allStable || now - firstFrameAt >= SETTLE_TIMEOUT_NANOS
             return false
         }
         return cancel
@@ -71,6 +74,7 @@ internal class TemporaryMeteringMonitor(private val flags: Int, private val afte
 
     private companion object {
         const val INTERVAL_NANOS = 250_000_000L
+        const val SETTLE_TIMEOUT_NANOS = 1_000_000_000L
         const val NONE = -1L
         val COMPONENTS = listOf(
             Component(FocusMeteringAction.FLAG_AE, CaptureResult.CONTROL_AE_STATE,

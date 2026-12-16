@@ -20,8 +20,7 @@ internal object CameraDimensions {
     val overlayEdgePadding = 8.dp
     val zoomHorizontalPadding = 12.dp
     val zoomVerticalPadding = 8.dp
-    val meteringOuterRingSize = 64.dp
-    val meteringInnerRingSize = 54.dp
+    val meteringRingSize = 64.dp
     val meteringStrokeWidth = 2.dp
     val timerTopPadding = 8.dp
     val timerHorizontalPadding = 8.dp

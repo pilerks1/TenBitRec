@@ -172,19 +172,20 @@ fun CameraPreview(
         meteringState.anchor?.let { anchor ->
             val x = anchor.x * previewSize.width
             val y = anchor.y * previewSize.height
-            val rings = if (meteringState.mode == MeteringMode.PERSISTENT) listOf(CameraDimensions.meteringOuterRingSize, CameraDimensions.meteringInnerRingSize) else listOf(CameraDimensions.meteringOuterRingSize)
-            rings.forEach { diameter ->
-                Box(
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .offset {
-                            val radius = (diameter / 2).toPx()
-                            IntOffset((x - radius).roundToInt(), (y - radius).roundToInt())
-                        }
-                        .size(diameter)
-                        .border(CameraDimensions.meteringStrokeWidth, MaterialTheme.colorScheme.onSurface, CircleShape)
-                )
-            }
+            val diameter = CameraDimensions.meteringRingSize
+            val ringColor = if (meteringState.mode == MeteringMode.PERSISTENT) {
+                MaterialTheme.colorScheme.primary
+            } else MaterialTheme.colorScheme.onSurface
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        val radius = (diameter / 2).toPx()
+                        IntOffset((x - radius).roundToInt(), (y - radius).roundToInt())
+                    }
+                    .size(diameter)
+                    .border(CameraDimensions.meteringStrokeWidth, ringColor, CircleShape)
+            )
         }
 
         RecordingTimer(
