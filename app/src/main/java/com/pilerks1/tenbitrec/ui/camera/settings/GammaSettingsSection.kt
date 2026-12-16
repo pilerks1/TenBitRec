@@ -30,6 +30,7 @@ import com.pilerks1.tenbitrec.camera.model.GammaCurve
 import com.pilerks1.tenbitrec.camera.model.GammaMode
 import com.pilerks1.tenbitrec.camera.model.GammaPreset
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
+import com.pilerks1.tenbitrec.camera.model.PqReferenceOotf
 import com.pilerks1.tenbitrec.ui.ChoiceRow
 import com.pilerks1.tenbitrec.ui.camera.controls.slider.SliderScale
 import com.pilerks1.tenbitrec.ui.camera.controls.slider.logarithmicScale
@@ -95,10 +96,13 @@ private val aeGreyScale = logarithmicScale(
     format = ::formatPercent
 )
 
-/** Drags within this slider fraction of a detent snap to it (about ±4.4% on both sliders, e.g. 4.57%–4.98%). */
+/** Drags within this slider fraction of a detent snap to it (about ±4.7% on grey, e.g. 4.23%–4.64%, and ±4.4% on max brightness). */
 private const val DETENT_PROGRESS = 0.011f
 
-/** BT.2408 reference white, VESA DisplayHDR 400/600, and common mastering peaks up to the PQ ceiling. */
+/**
+ * BT.2408 reference white, VESA DisplayHDR 400/600, and common mastering peaks up to the PQ ceiling.
+ * 203 and 10,000 sit on the slider ends, so [innerDetents] drops them.
+ */
 private val MAX_BRIGHTNESS_DETENTS = listOf(203, 400, 600, 1000, 2000, 4000, 10_000)
 
 private val maxBrightnessScale = logarithmicScale(
@@ -113,23 +117,36 @@ private val maxBrightnessScale = logarithmicScale(
 /** Grey point as a percentage with 3 significant figures, e.g. 4.77, 12.3, 1.00. */
 private fun formatPercent(fraction: Float): String = String.format(Locale.ROOT, "%.3g", fraction * 100f)
 
-/** The nearest detent within [DETENT_PROGRESS] of [progress], otherwise the slider value. */
+/** Detents away from the slider ends; the ends are already hard stops, so snapping there only gets in the way. */
+private fun <T : Any> SliderScale<T>.innerDetents(detents: List<T>): List<T> =
+    detents.filter { progress(it) in DETENT_PROGRESS..(1f - DETENT_PROGRESS) }
+
+/** The nearest inner detent within [DETENT_PROGRESS] of [progress], otherwise the slider value. */
 private fun <T : Any> SliderScale<T>.snappedValue(progress: Float, detents: List<T>): T =
-    detents.minBy { abs(progress - progress(it)) }
-        .takeIf { abs(progress - progress(it)) < DETENT_PROGRESS } ?: value(progress)
+    innerDetents(detents).minByOrNull { abs(progress - progress(it)) }
+        ?.takeIf { abs(progress - progress(it)) < DETENT_PROGRESS } ?: value(progress)
+
+private fun <T : Any> SliderScale<T>.marks(detents: List<T>): List<Float> = innerDetents(detents).map(::progress)
+
+/** PQ snaps to the grey that lands sensor clip on max brightness; other curves to their default. */
+private fun greyDetent(settings: GammaSettings): Float =
+    if (settings.curve == GammaCurve.PQ) {
+        PqReferenceOotf.idealGreyPoint(settings.maxBrightnessNits.toDouble()).toFloat()
+    } else settings.curve.defaultAeGreyPoint
 
 @Composable
 private fun ContrastCurveControls(settings: GammaSettings, onChange: (GammaSettings) -> Unit) {
     val isPq = settings.curve == GammaCurve.PQ
-    val defaultGrey = settings.curve.defaultAeGreyPoint
+    val greyDetents = listOf(greyDetent(settings))
     Spacer(Modifier.height(SettingsDimensions.smallGap))
     HdrSettingsSliderRow(
         label = stringResource(R.string.ui_ae_grey_point),
         valueText = stringResource(R.string.ui_percent_format, formatPercent(settings.aeGreyPoint)),
         progress = aeGreyScale.progress(settings.aeGreyPoint),
         onProgressChange = {
-            onChange(settings.copy(aeGreyPoint = aeGreyScale.snappedValue(it, listOf(defaultGrey))))
-        }
+            onChange(settings.copy(aeGreyPoint = aeGreyScale.snappedValue(it, greyDetents)))
+        },
+        marks = aeGreyScale.marks(greyDetents)
     )
     if (isPq) {
         Spacer(Modifier.height(SettingsDimensions.smallGap))
@@ -139,7 +156,8 @@ private fun ContrastCurveControls(settings: GammaSettings, onChange: (GammaSetti
             progress = maxBrightnessScale.progress(settings.maxBrightnessNits),
             onProgressChange = {
                 onChange(settings.copy(maxBrightnessNits = maxBrightnessScale.snappedValue(it, MAX_BRIGHTNESS_DETENTS)))
-            }
+            },
+            marks = maxBrightnessScale.marks(MAX_BRIGHTNESS_DETENTS)
         )
     }
     Spacer(Modifier.height(SettingsDimensions.smallGap))

@@ -75,6 +75,7 @@ internal object SettingsDimensions {
     val sliderValueWidth = 80.dp
     val sliderStartInset = 16.dp
     val sliderThumbSize = DpSize(4.dp, 32.dp)
+    val sliderMarkSize = 4.dp
     val bitrateVerticalPadding = 4.dp
     val presetButtonHorizontalPadding = 12.dp
     val presetButtonVerticalPadding = 8.dp

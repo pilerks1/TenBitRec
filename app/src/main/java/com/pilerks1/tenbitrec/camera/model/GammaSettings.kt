@@ -18,7 +18,8 @@ enum class GammaPreset(val camera2Value: Int, val displayName: String) {
 
 /**
  * [aeGreyPoint] is where AE places 18% grey in the linear tonemap input (fraction of sensor clip).
- * [maxBrightnessNits] and [isBt2390Enabled] apply to PQ only.
+ * [maxBrightnessNits] and [isBt2390Enabled] apply to PQ only: max brightness caps the signal, and the
+ * tonemap (hard clip or BT.2390 roll-off from sensor clip) sets how highlights reach it.
  */
 data class GammaSettings(
     val mode: GammaMode = GammaMode.AUTO,
@@ -41,8 +42,11 @@ data class GammaSettings(
 
     companion object {
         const val DEFAULT_MAX_BRIGHTNESS_NITS = 1000
-        /** 0.7% maps sensor clip to the 10,000-nit PQ peak; 36% puts sensor clip 1 stop below diffuse white. */
-        val AE_GREY_RANGE = 0.007f..0.36f
+        /**
+         * Shared by all curves. 0.553% maps sensor clip to the 10,000-nit PQ peak (reference OOTF E = 1);
+         * 36% puts sensor clip 1 stop below diffuse white. The other curves clip their own input below the start.
+         */
+        val AE_GREY_RANGE = 0.00553f..0.36f
         val MAX_BRIGHTNESS_RANGE = 203..10_000
     }
 }
@@ -59,7 +63,8 @@ enum class GammaCurve(
     BT709("bt709", "BT.709", 0.18f),
     /** BT.2408 18% grey in the HLG scene domain: sensor clip maps to HLG E = 1. */
     HLG("hlg", "HLG", 0.04769326f),
-    PQ("pq", "PQ", 0.04769326f),
+    /** Reference-OOTF grey at which sensor clip lands on the default 1000-nit max brightness (≈ 4.43%). */
+    PQ("pq", "PQ", PqReferenceOotf.idealGreyPoint(GammaSettings.DEFAULT_MAX_BRIGHTNESS_NITS.toDouble()).toFloat()),
     /** 0.18 / 12.0, where Apple Log reaches 1.0. */
     APPLE_LOG("apple_log", "Apple Log", 0.015f)
 }

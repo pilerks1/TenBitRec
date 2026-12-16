@@ -25,6 +25,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.pilerks1.tenbitrec.R
@@ -94,18 +96,23 @@ fun HdrSettingsSwitchRow(
     }
 }
 
-/** Label above a Material 3 slider with its live value on the right; [progress] is normalized 0..1. */
+/**
+ * Label above a Material 3 slider with its live value on the right; [progress] is normalized 0..1.
+ * [marks] are detent progress fractions drawn as decorative dots on the track (no semantics).
+ */
 @Composable
 fun HdrSettingsSliderRow(
     label: String,
     valueText: String,
     progress: Float,
-    onProgressChange: (Float) -> Unit
+    onProgressChange: (Float) -> Unit,
+    marks: List<Float> = emptyList()
 ) {
     // The setting owns the value; the state only mirrors it so drags keep their gesture.
     val sliderState = remember { SliderState(progress) }
     SideEffect { sliderState.value = progress }
     val interactionSource = remember { MutableInteractionSource() }
+    val colors = SliderDefaults.colors()
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(text = label)
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +124,23 @@ fun HdrSettingsSliderRow(
                     SliderDefaults.Thumb(
                         interactionSource = interactionSource,
                         thumbSize = SettingsDimensions.sliderThumbSize
+                    )
+                },
+                track = { state ->
+                    SliderDefaults.Track(
+                        sliderState = state,
+                        colors = colors,
+                        // The end is a hard stop; only detent marks get dots.
+                        drawStopIndicator = null,
+                        modifier = Modifier.drawWithContent {
+                            drawContent()
+                            val radius = SettingsDimensions.sliderMarkSize.toPx() / 2
+                            marks.forEach { mark ->
+                                val color = if (mark <= state.value) colors.activeTickColor
+                                else colors.inactiveTickColor
+                                drawCircle(color, radius, Offset(mark * size.width, center.y))
+                            }
+                        }
                     )
                 },
                 // Inset from the screen edge so the low end stays easy to reach.

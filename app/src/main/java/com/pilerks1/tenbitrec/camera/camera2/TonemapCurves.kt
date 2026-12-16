@@ -3,6 +3,7 @@ package com.pilerks1.tenbitrec.camera.camera2
 import android.hardware.camera2.params.TonemapCurve
 import com.pilerks1.tenbitrec.camera.model.GammaCurve
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
+import com.pilerks1.tenbitrec.camera.model.PqReferenceOotf
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.min
@@ -12,23 +13,15 @@ import kotlin.math.sqrt
 /**
  * Scene-referred BT.709 / HLG / PQ / Apple Log contrast curves. The tonemap input is linear with 1.0 at sensor clip;
  * [GammaSettings.aeGreyPoint] says where AE put 18% grey, which anchors grey and diffuse white
- * to their BT.2408 signal levels. PQ adds a peak limit (BT.2390 EETF or hard clip).
+ * to their BT.2408 signal levels. PQ uses the BT.2100 PQ reference OOTF anchored to BT.2408 grey,
+ * plus a peak limit (BT.2390 EETF or hard clip).
  */
 object TonemapCurves {
 
     private const val SCENE_GREY = 0.18
     /** BT.2408 18% grey in the HLG scene domain (diffuse white E = 0.26496 -> signal 0.75). */
     private const val HLG_GREY = 0.04769326
-    /** BT.2408 PQ diffuse white. */
-    private const val DIFFUSE_WHITE_NITS = 203.0
-    /** BT.2100 reference OOTF gamma. */
-    private const val OOTF_GAMMA = 1.2
     private const val PQ_PEAK_NITS = 10_000.0
-
-    private const val BT709_LINEAR_LIMIT = 0.018
-    private const val BT709_LINEAR_SLOPE = 4.5
-    private const val BT709_ALPHA = 1.099
-    private const val BT709_EXPONENT = 0.45
 
     // Apple Log Profile white paper (Sept 2023).
     private const val APPLE_LOG_R0 = -0.05641088
@@ -74,27 +67,22 @@ object TonemapCurves {
             GammaCurve.HLG -> ({ input -> hlgOetf(input * HLG_GREY / grey) })
             GammaCurve.APPLE_LOG -> ({ input -> appleLog(sceneScale * input) })
             GammaCurve.PQ -> {
+                // Grey input lands on the fixed scene grey; sensor clip lands at SCENE_GREY / grey.
+                val eScale = PqReferenceOotf.SCENE_GREY / grey
                 val peak = pqEncode(settings.maxBrightnessNits.toDouble())
                 // PQ is monotonic, so clipping the signal equals clipping nits.
                 val limit: (Double) -> Double = if (settings.isBt2390Enabled) {
-                    bt2390Eetf(pqEncode(ootf(sceneScale)), peak)
+                    bt2390Eetf(pqEncode(PqReferenceOotf.nits(eScale)), peak)
                 } else {
                     { signal -> min(signal, peak) }
                 }
-                ({ input -> limit(pqEncode(ootf(sceneScale * input))) })
+                ({ input -> limit(pqEncode(PqReferenceOotf.nits(eScale * input))) })
             }
         }
     }
 
-    /** Scene light relative to diffuse white -> display nits. */
-    private fun ootf(scene: Double): Double = DIFFUSE_WHITE_NITS * scene.pow(OOTF_GAMMA)
-
     /** BT.709 OETF; SDR clips at diffuse white. */
-    private fun bt709Oetf(scene: Double): Double {
-        val l = scene.coerceIn(0.0, 1.0)
-        return if (l < BT709_LINEAR_LIMIT) BT709_LINEAR_SLOPE * l
-        else BT709_ALPHA * l.pow(BT709_EXPONENT) - (BT709_ALPHA - 1.0)
-    }
+    private fun bt709Oetf(scene: Double): Double = PqReferenceOotf.bt709Oetf(scene.coerceIn(0.0, 1.0))
 
     /** Apple Log; black is 0.1505, not 0, and must stay that way for the inverse transform. */
     private fun appleLog(scene: Double): Double = if (scene < APPLE_LOG_RT) {
