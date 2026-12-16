@@ -212,7 +212,7 @@ private val bitrateCeilingValues = listOf(
 )
 
 private fun ThermalStatus.toStatsLabel(): String = when (this) {
-    ThermalStatus.CRITICAL -> "CRIT"
+    ThermalStatus.CRITICAL -> "CRITICAL"
     ThermalStatus.EMERGENCY -> "EMER"
     ThermalStatus.SHUTDOWN -> "SHUT"
     ThermalStatus.UNKNOWN -> "UNKN"
@@ -265,7 +265,7 @@ private fun formatPowerWatts(watts: Double): String {
 }
 
 private const val MAX_SHUTTER_DENOMINATOR = 99_999
-private const val MAX_ISO = 99_999
+private const val MAX_ISO = 999_999
 private const val MAX_FPS = 999
 private const val MAX_DROPPED_FRAMES = 99_999
 private const val MAX_DATA_SIZE_BYTES = 99_900_000_000_000L // 99.9 TB

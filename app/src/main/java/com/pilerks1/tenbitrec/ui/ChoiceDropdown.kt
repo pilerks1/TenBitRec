@@ -1,5 +1,7 @@
 package com.pilerks1.tenbitrec.ui
 
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +19,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,8 +31,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.view.doOnAttach
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 import com.pilerks1.tenbitrec.ui.style.disabledContent
 
@@ -99,6 +104,7 @@ fun <T> ChoiceDropdown(
                 }
             }
         ) {
+            PopupSystemBarsHidden()
             choices.forEach { (choice, name) ->
                 val nameWraps = name.contains(' ')
                 DropdownMenuItem(
@@ -118,6 +124,24 @@ fun <T> ChoiceDropdown(
                 )
             }
         }
+    }
+}
+
+/**
+ * The menu is its own focusable window; on large screens Android shows the system bars for it
+ * unless that window also asks to hide them, matching SystemUiManagement on the host screen.
+ */
+@Composable
+private fun PopupSystemBarsHidden() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.doOnAttach { attached ->
+            attached.windowInsetsController?.apply {
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsets.Type.systemBars())
+            }
+        }
+        onDispose { }
     }
 }
 

@@ -61,6 +61,9 @@ data class Camera2ModeCapabilities(
 
 fun Camera2Control.modeName(mode: Int): String = when {
     this == Camera2Control.CONTROL_AF_MODE -> when (mode) {
+        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_OFF -> "Off"
+        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_AUTO -> "Auto"
+        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_MACRO -> "Macro"
         android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO -> "Continuous Video"
         android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE -> "Continuous Picture"
         android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_EDOF -> "EDOF"
