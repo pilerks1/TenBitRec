@@ -1,6 +1,14 @@
 # Repository Guidelines
 
-TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. Read [docs/architecture.md](docs/architecture.md) for the source map, data flow, and camera-pipeline rules before changing camera, state, or storage code.
+TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. A planned RAW mode captures photos and video through a C++/Vulkan engine with Slang shaders under `engine/`.
+
+This file is the entry point for agents: the rules here apply to every change, and the docs hold the detail. Read the doc for the area before changing it:
+
+- Source map, runtime flow, settings and compatibility policy, and the index of every doc: [docs/app-structure.md](docs/app-structure.md). Read it before changing camera, state, or storage code.
+- Camera control (requests, exposure handoffs, results) and the CameraX video pipeline: [docs/camera-control.md](docs/camera-control.md).
+- Planned work: [docs/plan/](docs/plan/), starting at [docs/plan/raw/design.md](docs/plan/raw/design.md) for RAW mode and [docs/plan/existing-code.md](docs/plan/existing-code.md) for changes to today's code.
+
+Docs in `docs/` describe current code. Docs in `docs/plan/` describe code that doesn't exist yet: never assume a planned file or type exists; check the source.
 
 ## Project Structure
 
@@ -16,6 +24,7 @@ Production code lives in `app/src/main/java/com/pilerks1/tenbitrec/` under three
   - `camerax/`: CameraX sessions, control submission, configuration, and recording.
 - `data/`: `storage/` (private documents, recording destinations, preferences; no CameraX), `presets/`, `telemetry/`, `compatibility/`, `diagnostics/`. Each package owns its models and any `<Type>Codec` serialization.
 - Resources and the manifest are in `app/src/main/res/` and `app/src/main/AndroidManifest.xml`.
+- Planned: `engine/` at the repository root, a CMake project (`core/`, `shaders/`, `android/`, `desktop/`) shared by the app and a desktop harness. See [docs/plan/raw/engine.md](docs/plan/raw/engine.md).
 
 Keep responsibilities narrow: UI renders state, ViewModels coordinate work, and engines own platform APIs. Screen controllers in `ui/camera/state/` share the `CameraViewModel` state and scope; do not add parallel state stores, coroutine scopes, or camera writers.
 
@@ -28,7 +37,7 @@ Run from the repository root (use Android Studio's bundled JDK if Java is not co
 .\gradlew.bat :app:lintDebug           # run Android lint
 ```
 
-minSdk is 30, target/compile SDK is 37. The reference device is a Samsung S24 on Android 17. Do not introduce undocumented or deprecated CameraX APIs.
+minSdk is 30, target/compile SDK is 37. The reference device is a Samsung S24 on Android 17. Once `engine/` exists, Gradle builds it through CMake as part of these tasks, and the desktop harness builds from the same CMake project with its presets.
 
 The UI testbed is a debug-only tool in `app/src/debug/java/com/pilerks1/tenbitrec/ui/camera/`: `CameraRuntimeProvider.kt` selects it and `UiTestbedCameraRuntime.kt` holds its private simulated data. It renders the real UI without camera hardware. The release provider always returns `RealCameraRuntime`. Keep simulation code out of main/release and keep the `ui_testbed` intent flag:
 
@@ -40,27 +49,58 @@ Launch a fresh process when changing that flag; a normal launch uses hardware. V
 
 ## Coding Style & Naming
 
-- Idiomatic Kotlin, four-space indentation. Types, composables, and files use `PascalCase`; functions and properties use `camelCase`; packages are lowercase without underscores.
-- Name files after their primary type or composable, or a clearly scoped responsibility. Use `Route` for ViewModel/lifecycle integration, `Screen` for rendering, `UiState`/`UiEvent` for presentation contracts, `Controller` for ViewModel-scoped helpers, and `Codec` for persisted formats. Use `CameraX`/`Camera2` prefixes when backend ownership matters.
-- Keep standard camera abbreviations and existing serialized enum identifiers (`storageId`, or the constant name for enums persisted by name).
-- Avoid new generic `Utils`, `Helpers`, `Shared`, or `Wrapper` files.
-- Prefer immutable state, small focused functions, and descriptive names over clever abstractions.
+General, for every language in the repository (Kotlin, C++, Slang, CMake and Gradle scripts):
+
+- Four-space indentation. Follow the formatter config where one is committed.
+- Name files after their primary type, composable, shader pass, or a clearly scoped responsibility. Avoid new generic `Utils`, `Helpers`, `Shared`, or `Wrapper` files.
+- Prefer immutable state, small focused functions, and descriptive names over clever abstractions. Make ownership explicit: every resource has one owner that releases it.
+- Keep standard camera abbreviations and existing serialized identifiers (`storageId`, the constant name for enums persisted by name, frame-contract field order and version).
+- Pin every dependency and tool version: Android libraries, plugins, NDK, CMake and Slang in `gradle/libs.versions.toml`; third-party native code at exact tags or commits in CMake.
+- Do not introduce undocumented or deprecated platform APIs (Android, CameraX, Camera2, NDK, Vulkan). The only exceptions are ones the owning doc names as approved; keep those.
+- Experimental APIs and language or library features (Kotlin and AndroidX `@OptIn` experimental APIs, CameraX experimental annotations, libc++ features behind `-fexperimental-library`, and similar) are allowed case by case. Before using a new one, tell the user what it is, why it's wanted, and its trade-offs, and wait for their decision. Keep existing approved uses (`ExperimentalMimeTypeApi` in `CameraXRecordingConfiguration`).
+
+Kotlin and Compose:
+
+- Idiomatic Kotlin. Types, composables, and files use `PascalCase`; functions and properties use `camelCase`; packages are lowercase without underscores.
+- Use `Route` for ViewModel/lifecycle integration, `Screen` for rendering, `UiState`/`UiEvent` for presentation contracts, `Controller` for ViewModel-scoped helpers, and `Codec` for persisted or packed formats. Use `CameraX`/`Camera2` prefixes when backend ownership matters.
 - Keep Compose styling consistent with existing controls; do not change established UI structure unless asked. Put dimensions and explicit text styles in the named groups of `UiDimensions`/`UiTextStyles`. Keep runtime measurements, insets, and density conversions beside layout code. Preserve existing values; equal numbers do not imply a shared design decision.
-- Keep dependency versions in `gradle/libs.versions.toml`.
+
+C++ (the planned `engine/`):
+
+- C++23, formatted with the committed `.clang-format` and checked with the committed `.clang-tidy` config. No new warnings.
+- Types `PascalCase`, functions and variables `camelCase`, constants `kPascalCase`, private members `member_`. Files `snake_case.cpp`/`.h`, one primary type per file, `#pragma once`. Namespace `tenbitrec::engine` (`detail` for internals); no `using namespace` in headers.
+- RAII for every resource: `std::unique_ptr` for ownership, move-only wrappers for Vulkan and JNI handles, no raw `new`/`delete`, no global mutable state. `std::span`/`std::string_view` for non-owning views; fixed-width `<cstdint>` types for anything crossing JNI or shared with shaders.
+- `std::expected` for expected runtime failures; exceptions only for unrecoverable or programming errors, never across JNI.
+- One engine worker thread owns the Vulkan queue; no lock-free structures.
+- `engine/core/` stays portable: no Android or JNI headers.
+
+Slang shaders (planned, with `engine/`):
+
+- One `.slang` file per pass, named after it in `snake_case`; shared code in Slang modules.
+- Structs shared with C++ are defined in step and layout-checked at build time. fp32 by default; fp16 only where measured safe. Shaders compile at build time, never at runtime.
+
+JNI and the native boundary (planned, with `engine/`):
+
+- Few, coarse calls; pixels cross only as direct buffers or hardware buffers, never arrays. Every native entry point catches all C++ exceptions. All Kotlin calls into native code go through one bridge object on one dedicated thread.
+
+Build flags, CMake, Vulkan setup, Slang flags, and the detailed JNI and Kotlin-side rules are in [docs/plan/raw/native-code.md](docs/plan/raw/native-code.md).
 
 ## File and Folder Size
 
-- Aim for files of 50-250 lines. Review functions over 50 lines and extract named responsibilities rather than meeting a hard limit for both file and function length. Long cohesive Compose declarations and ordered camera transactions are acceptable.
+- These apply to code in every language. Aim for files of 50-250 lines. Review functions over 50 lines and extract named responsibilities rather than meeting a hard limit for both file and function length. Long cohesive Compose declarations and ordered camera transactions are acceptable.
 - Deliberate larger-file exceptions: `CameraViewModel` wiring, `CameraControlCoordinator` serialization/recovery, and `CameraXSessionManager` lifecycle/observation. Do not scatter their coupled state just to reduce line counts.
 - A folder should represent a substantial responsibility; a file should be a useful ownership or lookup boundary. Keep related companion declarations together. Avoid single-file wrapper folders. Small independent contracts may stay separate.
+- Docs in `docs/` and `docs/plan/` target 5-20 KB each. Split a larger doc by subject and fold a smaller one into its closest neighbor. A doc may fall outside that range when one file name holds everything for its topic well and splitting or combining it would make it harder to read. `AGENTS.md` and `README.md` are exempt: `AGENTS.md` stays one file, loaded by every agent session, and holds only rules that apply to every change, with pointers to the docs for detail.
 
 ## Change Discipline
 
 - Keep edits simple, concise, and on plan. Do not over-engineer or add "nice to haves."
 - Clean up code replaced by a change. Maximize reuse and minimize duplication.
 - If you add an unstated fallback, say exactly what it is and what it does.
-- Update `docs/architecture.md` when you move files or change ownership, flow, or pipeline rules.
+- Keep docs true to the code, in the same change. If a change makes anything a doc says untrue (behavior, policy, defaults, a curve, a file's name or place, ownership, flow), update the doc that owns it; the index in `docs/app-structure.md` names the owner. The code is the truth for current behavior: when you find a doc that disagrees with the code, fix the doc rather than follow it.
+- A new, moved, or removed package or root type updates both Project Structure above and the Source map in `docs/app-structure.md`.
+- Keep plans current too. When a planned decision changes, or code built from a plan ends up different from it, update the plan in the same change. When planned work lands, move its description from `docs/plan/` into the current doc and delete it from the plan.
 
 ## Automated Tests
 
-Do not add automated tests, test fixtures, or test-framework dependencies. Keep the production calculations the app uses and the debug UI testbed. Validate with debug builds, lint, and manual checks; do not use release builds for testing.
+Do not add automated tests, test fixtures, or test-framework dependencies, in Kotlin or native code. Keep the production calculations the app uses and the debug UI testbed. Validate with debug builds, lint, the desktop harness for engine changes, and manual checks; do not use release builds for testing.

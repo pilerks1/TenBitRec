@@ -80,7 +80,7 @@ Software defined, GPU shader accelerated custom image processing pipeline (using
 
 # Development
 
-See [source organization and UI testbed](docs/architecture.md) for the package map, naming rules, and debug testbed launch command. It also covers camera pipeline ownership. Build/lint and manual-validation guidance is in [AGENTS.md](AGENTS.md).
+See [app structure](docs/app-structure.md) for the package map, naming rules, debug testbed launch command, and the index of camera pipeline docs. Build/lint and manual validation guidance is in [AGENTS.md](AGENTS.md).
 
 # License
 

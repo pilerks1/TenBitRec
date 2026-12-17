@@ -1,5 +1,6 @@
 package com.pilerks1.tenbitrec.camera.model
 
+import com.pilerks1.tenbitrec.camera.model.PqReferenceOotf.SCALE
 import kotlin.math.pow
 
 /**
