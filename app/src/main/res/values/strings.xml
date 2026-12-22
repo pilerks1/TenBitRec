@@ -34,7 +34,7 @@
     <string name="diagnostics_selected_settings">Selected settings: %1$s · %2$s FPS · %3$s-bit %4$s · %5$s · Stabilization %6$s</string>
     <string name="diagnostics_on">on</string>
     <string name="diagnostics_off">off</string>
-    <string name="ui_please_grant_camera_and_audio_permissions_to_use_the_app">Please grant camera and audio permissions to use the app.</string>
+    <string name="ui_permissions_needed">Grant camera permissions to use TenBitRec. Grant microphone permissions to record video with audio. Re-launch TenBitRec to be prompted again.</string>
     <string name="ui_low_light_boost_active">Low-light boost active</string>
     <string name="ui_device_compatibility">Device Compatibility</string>
     <string name="ui_refresh">Refresh</string>

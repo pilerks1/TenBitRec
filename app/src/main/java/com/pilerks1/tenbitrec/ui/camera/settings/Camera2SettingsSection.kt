@@ -86,7 +86,8 @@ private fun Camera2ModeRow(
         Column(Modifier.weight(1f)) {
             Text(title, color = if (available) Color.Unspecified else MaterialTheme.colorScheme.disabledContent)
             control.description?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.disabledContent)
             }
         }
         Switch(

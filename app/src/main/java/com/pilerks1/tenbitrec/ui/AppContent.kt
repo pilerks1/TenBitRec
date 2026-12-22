@@ -1,11 +1,20 @@
 package com.pilerks1.tenbitrec.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
@@ -23,6 +33,7 @@ import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
 import com.pilerks1.tenbitrec.ui.compatibility.CompatibilityScreen
 import com.pilerks1.tenbitrec.ui.compatibility.CompatibilityViewModel
 import com.pilerks1.tenbitrec.ui.diagnostics.ErrorReportingHost
+import com.pilerks1.tenbitrec.ui.style.PermissionDimensions
 
 /** Navigation destinations; an enum is saveable across configuration changes without Parcelize. */
 private enum class AppScreen { Camera, Compatibility }
@@ -31,25 +42,30 @@ private enum class AppScreen { Camera, Compatibility }
 @Composable
 internal fun AppContent(
     cameraRuntime: CameraRuntime,
-    hasPermissions: Boolean,
+    hasCameraPermission: Boolean,
     compatibilityViewModel: CompatibilityViewModel,
     reporter: ErrorReporter
 ) {
     var currentScreen by rememberSaveable { mutableStateOf(AppScreen.Camera) }
     // Diagnostics history visibility is screen state, shared by every screen that opens it.
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
-    // In-app back buttons return to settings when settings opened the screen; system back still returns to the camera.
+    // Settings stays open beneath screens it opens, so its edits bind only once the preview is entered.
+    // In-app back buttons return to settings; system back closes it and returns to the camera.
     var diagnosticsFromSettings by rememberSaveable { mutableStateOf(false) }
-    var reopenSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsRequest by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val openDiagnostics = { showDiagnostics = true }
-    val closeDiagnostics = { showDiagnostics = false; diagnosticsFromSettings = false }
+    val closeDiagnostics = { showSettings: Boolean ->
+        if (diagnosticsFromSettings) settingsRequest = showSettings
+        showDiagnostics = false
+        diagnosticsFromSettings = false
+    }
     LaunchedEffect(currentScreen, cameraRuntime) {
         if (currentScreen == AppScreen.Compatibility && cameraRuntime.usesCameraHardware) {
             compatibilityViewModel.initialize()
         }
     }
     Box(Modifier.fillMaxSize()) {
-        if (hasPermissions) {
+        if (hasCameraPermission) {
             when (currentScreen) {
                 AppScreen.Camera -> CameraRoute(
                     cameraRuntime = cameraRuntime,
@@ -57,13 +73,13 @@ internal fun AppContent(
                         currentScreen = AppScreen.Compatibility
                     },
                     onShowDiagnostics = { diagnosticsFromSettings = true; openDiagnostics() },
-                    openSettings = reopenSettings,
-                    onSettingsOpened = { reopenSettings = false }
+                    settingsRequest = settingsRequest,
+                    onSettingsRequestHandled = { settingsRequest = null }
                 )
                 AppScreen.Compatibility -> CompatibilityRoute(
                     viewModel = compatibilityViewModel,
-                    onNavigateBack = { currentScreen = AppScreen.Camera },
-                    onNavigateUp = { reopenSettings = true; currentScreen = AppScreen.Camera },
+                    onNavigateBack = { settingsRequest = false; currentScreen = AppScreen.Camera },
+                    onNavigateUp = { settingsRequest = true; currentScreen = AppScreen.Camera },
                     onShowDiagnostics = openDiagnostics,
                     hardwareEnabled = cameraRuntime.usesCameraHardware
                 )
@@ -74,8 +90,8 @@ internal fun AppContent(
         ErrorReportingHost(
             reporter = reporter,
             showHistory = showDiagnostics,
-            onShowHistoryChange = { if (it) openDiagnostics() else closeDiagnostics() },
-            onNavigateUp = { reopenSettings = diagnosticsFromSettings; closeDiagnostics() }
+            onShowHistoryChange = { if (it) openDiagnostics() else closeDiagnostics(false) },
+            onNavigateUp = { closeDiagnostics(true) }
         )
     }
 }
@@ -105,10 +121,23 @@ private fun CompatibilityRoute(
 private fun PermissionRequiredScreen(onShowDiagnostics: () -> Unit) {
     // Show a message until permissions are granted
     Surface(Modifier.fillMaxSize()) {
-        Box(contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.ui_please_grant_camera_and_audio_permissions_to_use_the_app))
-                TextButton(onClick = onShowDiagnostics) {
+        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(PermissionDimensions.screenPadding)
+                    .widthIn(max = PermissionDimensions.messageMaxWidth),
+                verticalArrangement = Arrangement.spacedBy(PermissionDimensions.buttonGap)
+            ) {
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.ui_permissions_needed),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(PermissionDimensions.messagePadding)
+                    )
+                }
+                OutlinedButton(onClick = onShowDiagnostics, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.diagnostics_title))
                 }
             }

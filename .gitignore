@@ -1,15 +1,30 @@
-*.iml
+# OS and IDE
 .DS_Store
-local.properties
+Thumbs.db
+*.iml
+/.idea/
+/captures/
+*.hprof
 
+# Machine-specific settings
+local.properties
+CMakeUserPresets.json
+/.claude/settings.local.json
+/.claude/worktrees/
+
+# Build output
 .gradle/
 .kotlin/
 .cxx/
 .externalNativeBuild/
 **/build/
-
-/.idea/
-/captures/
-/app/key
+*.apk
+*.aab
 /app/release/
 /release-diagnostics/
+
+# Signing keys and credentials: never commit
+/app/key
+*.jks
+*.keystore
+keystore.properties

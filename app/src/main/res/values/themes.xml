@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.TenBitRec" parent="android:Theme.Material.NoActionBar">
-        <!-- Draw under cutouts below Android 15, matching its enforced edge-to-edge behavior. -->
-        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
-    </style>
+    <!-- MainActivity's enableEdgeToEdge() draws under cutouts and system bars on every Android version. -->
+    <style name="Theme.TenBitRec" parent="android:Theme.Material.NoActionBar" />
 </resources>

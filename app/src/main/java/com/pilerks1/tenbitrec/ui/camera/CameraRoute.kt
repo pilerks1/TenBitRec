@@ -22,8 +22,8 @@ internal fun CameraRoute(
     cameraRuntime: CameraRuntime,
     onNavigateToCompatibility: () -> Unit,
     onShowDiagnostics: () -> Unit,
-    openSettings: Boolean,
-    onSettingsOpened: () -> Unit,
+    settingsRequest: Boolean?,
+    onSettingsRequestHandled: () -> Unit,
     viewModel: CameraViewModel = viewModel {
         createCameraViewModel(checkNotNull(this[APPLICATION_KEY]), cameraRuntime)
     }
@@ -44,6 +44,13 @@ internal fun CameraRoute(
 
     // Reports the initial rotation synchronously when applied, before attachCamera binds.
     DisplayRotationListener(viewModel::onDisplayRotationChanged)
+    // Opens (true) or closes (false) settings as requested. Runs before attachCamera, which defers its bind
+    // while settings is open. A rejected request is released at once.
+    LaunchedEffect(settingsRequest) {
+        if (settingsRequest == null) return@LaunchedEffect
+        viewModel.onEvent(if (settingsRequest) CameraUiEvent.OpenSettings else CameraUiEvent.CloseSettings)
+        if (viewModel.uiState.value.isSettingsSheetVisible != settingsRequest) onSettingsRequestHandled()
+    }
     LaunchedEffect(lifecycleOwner) {
         viewModel.attachCamera(lifecycleOwner)
     }
@@ -51,15 +58,10 @@ internal fun CameraRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveLastUsedSettings() }
     DisposableEffect(viewModel) { onDispose { viewModel.saveLastUsedSettings() } }
 
-    // Settings render from the first frame of a reopen request, so the preview never flashes while the
-    // request reaches the collected state. A rejected request releases the flag at once.
-    LaunchedEffect(openSettings) {
-        if (!openSettings) return@LaunchedEffect
-        viewModel.onEvent(CameraUiEvent.OpenSettings)
-        if (!viewModel.uiState.value.isSettingsSheetVisible) onSettingsOpened()
-    }
-    LaunchedEffect(uiState.isSettingsSheetVisible) {
-        if (uiState.isSettingsSheetVisible) onSettingsOpened()
+    // The request overrides the rendered state from its first frame until the collected state matches,
+    // so neither the preview nor settings flashes in between.
+    LaunchedEffect(settingsRequest, uiState.isSettingsSheetVisible) {
+        if (uiState.isSettingsSheetVisible == settingsRequest) onSettingsRequestHandled()
     }
 
     SystemUiManagement()
@@ -68,7 +70,7 @@ internal fun CameraRoute(
     ActivityOrientationManagement(isRecording = uiState.isRecording)
 
     CameraScreen(
-        uiState = if (openSettings) uiState.copy(isSettingsSheetVisible = true) else uiState,
+        uiState = if (settingsRequest != null) uiState.copy(isSettingsSheetVisible = settingsRequest) else uiState,
         surfaceRequest = surfaceRequest,
         actions = actions,
         onNavigateToCompatibility = onNavigateToCompatibility,

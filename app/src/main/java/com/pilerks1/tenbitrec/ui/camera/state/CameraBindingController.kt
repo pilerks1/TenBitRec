@@ -105,7 +105,7 @@ internal class CameraBindingController(
         cameraManager.updateRotation(rotation)
     }
 
-    /** Attaches the current lifecycle and starts the initial bind without an arbitrary delay. */
+    /** Attaches the current lifecycle and binds without an arbitrary delay, or once Settings closes when it is open. */
     fun attachCamera(lifecycleOwner: LifecycleOwner) {
         if (!cameraRuntime.usesCameraHardware) return
         val lifecycleChanged = cameraLifecycleOwner !== lifecycleOwner
@@ -129,11 +129,16 @@ internal class CameraBindingController(
      * Coalesces quick changes (such as 24 -> 30 -> 60 FPS) but never waits for a guessed camera
      * startup time. CameraXSessionManager binds only after the ProcessCameraProvider is actually ready.
      * While the debounce is pending, recording cannot start; a bind that finds a recording in
-     * progress is deferred until the recording finalizes.
+     * progress is deferred until the recording finalizes. No bind starts while Settings covers the
+     * preview; closing it binds.
      */
     private fun scheduleCameraRebind(debounce: Boolean) {
         if (!cameraRuntime.usesCameraHardware || !uiState.value.arePresetsInitialized) return
         val lifecycleOwner = cameraLifecycleOwner ?: return
+        if (uiState.value.isSettingsSheetVisible) {
+            pendingHardRebind = true
+            return
+        }
         cameraRebindJob?.cancel()
         cancelExposureTransition()
         uiState.update { it.copy(isExposureTransitioning = false) }

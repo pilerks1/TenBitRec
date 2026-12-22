@@ -146,13 +146,13 @@ internal fun CameraSettingsScreen(
             Spacer(modifier = Modifier.height(SettingsDimensions.navigationGap))
 
             OutlinedButton(
-                onClick = { onClose(); onNavigateToCompatibility() },
+                onClick = onNavigateToCompatibility,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.ui_check_device_compatibility))
             }
             OutlinedButton(
-                onClick = { onClose(); onShowDiagnostics() },
+                onClick = onShowDiagnostics,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.diagnostics_title))

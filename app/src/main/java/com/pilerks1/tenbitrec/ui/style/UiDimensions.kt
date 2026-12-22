@@ -84,6 +84,14 @@ internal object SettingsDimensions {
     val sectionTitleBottomPadding = 8.dp
 }
 
+/** Permission message shown in place of the camera. */
+internal object PermissionDimensions {
+    val screenPadding = 16.dp
+    val messageMaxWidth = 480.dp
+    val messagePadding = 16.dp
+    val buttonGap = 16.dp
+}
+
 /** Slider rendering and measurement share these unchanged dimensions. */
 internal object SliderDimensions {
     val actionButtonSize = 36.dp
