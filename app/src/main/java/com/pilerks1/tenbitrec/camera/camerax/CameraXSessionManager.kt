@@ -38,6 +38,7 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
 import com.pilerks1.tenbitrec.camera.model.RecordingOptions
+import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 import com.pilerks1.tenbitrec.camera.model.ZoomInventory
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
@@ -201,15 +202,17 @@ class CameraXSessionManager(
         val outputs = try {
             // System-service metadata reads stay off the main thread; recording options follow the bind.
             val camera = withContext(Dispatchers.Default) {
+                val previewOptions = cachedPreviewOptions ?: CameraXPreviewConfiguration.queryOptions(cameraInfo)
                 PreparedCamera(
-                    previewOptions = cachedPreviewOptions ?: CameraXPreviewConfiguration.queryOptions(cameraInfo),
+                    previewOptions = previewOptions,
+                    stabilization = CameraXSessionFactory.stabilizationToBind(cameraInfo, config, previewOptions.stabilization),
                     metadata = CameraCatalog.get(context).camera(cameraId).metadata.getOrThrow(),
                     zoomInventory = defaultBackCamera.zoomInventory(cameraInfo)
                 )
             }
             discoveredPreviewOptions[cameraId] = camera.previewOptions
-            Triple(camera, CameraXSessionFactory.preview(config, displayRotation, camera.previewOptions.isStabilizationSupported),
-                CameraXSessionFactory.video(config, displayRotation))
+            Triple(camera, CameraXSessionFactory.preview(config, displayRotation, camera.stabilization),
+                CameraXSessionFactory.video(config, displayRotation, camera.stabilization))
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             reporter.report(IssueCode.CAMERA_CONFIGURATION, "prepareCamera", error,
@@ -437,6 +440,7 @@ class CameraXSessionManager(
 
     private data class PreparedCamera(
         val previewOptions: PreviewOptions,
+        val stabilization: StabilizationMode,
         val metadata: CameraMetadata,
         val zoomInventory: ZoomInventory
     )

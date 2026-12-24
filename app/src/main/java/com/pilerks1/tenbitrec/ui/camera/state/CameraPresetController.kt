@@ -160,7 +160,7 @@ internal class CameraPresetController(
     private fun applyPreset(preset: CameraPreset) {
         cancelExposureTransition()
         controlCoordinator.invalidateLowLightBoostRequest()
-        uiState.update { it.withPreset(preset).copy(isExposureTransitioning = false) }
+        uiState.update { it.withPreset(preset).withStabilizationCorrected().copy(isExposureTransitioning = false) }
         normalizeManualControls()
         if (cameraRuntime.usesCameraHardware) {
             // Zoom is live, so a preset that needs no rebind still applies its saved ratio.

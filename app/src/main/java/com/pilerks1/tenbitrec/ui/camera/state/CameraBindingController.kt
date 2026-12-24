@@ -26,7 +26,8 @@ internal class CameraBindingController(
     private val cameraRuntime: CameraRuntime,
     private val isRecordingBusy: () -> Boolean,
     private val cancelExposureTransition: () -> Unit,
-    private val applyCameraControls: () -> Unit
+    private val applyCameraControls: () -> Unit,
+    private val onBindFinished: () -> Unit
 ) {
     private var pendingHardRebind = false
     private var pendingSoftRebind = false
@@ -201,6 +202,7 @@ internal class CameraBindingController(
             // Nothing is bound, so the camera remains unready and the next request binds.
             BindOutcome.Failed -> requestedConfiguration = null
         }
+        onBindFinished()
     }
 
     private companion object {

@@ -67,6 +67,9 @@ sealed interface CameraUiEvent {
     data class SetExtendManualRanges(val enabled: Boolean) : SettingsEvent
     data class SetWaitToLockAe(val enabled: Boolean) : SettingsEvent
 
+    // Compatibility Event
+    data class SetCompatibilityFilter(val enabled: Boolean) : SettingsEvent
+
     // Storage Event
     data class SetStorageUri(val uri: String) : SettingsEvent, BlockedWhileRecording
 

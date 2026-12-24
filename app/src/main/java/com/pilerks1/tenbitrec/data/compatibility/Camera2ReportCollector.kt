@@ -70,7 +70,7 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
             listOf("EV", ev),
             listOf("Focus", focus?.let { "0…$it D" +
                 (if (it > 0f) " · ∞…${decimal(1.0 / it)} m" else "") }.orNotReported()),
-            listOf("Manual AE FPS", caps.fpsRanges.joinToString { "[${it.lower}, ${it.upper}]" }.ifEmpty { S.NOT_REPORTED.label }),
+            listOf("Manual FPS for auto exposure", caps.fpsRanges.joinToString { "[${it.lower}, ${it.upper}]" }.ifEmpty { S.NOT_REPORTED.label }),
             listOf("Frame duration", caps.maxFrameDurationNanos?.let(::formatShutterNanos).orNotReported()),
             listOf("CCT", range(caps.cctTemperatureRange, "K"))
         )

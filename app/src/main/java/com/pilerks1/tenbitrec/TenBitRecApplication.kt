@@ -4,12 +4,17 @@ import android.app.Application
 import android.content.Context
 import androidx.camera.core.CameraXConfig
 import com.pilerks1.tenbitrec.camera.camerax.DefaultBackCameraRepository
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityRepository
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityScanner
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.storage.StorageManager
 import kotlin.concurrent.thread
 
 class TenBitRecApplication : Application(), CameraXConfig.Provider {
     val storageManager by lazy { StorageManager(this) { errorReporter } }
+    val compatibilityRepository by lazy {
+        CompatibilityRepository(CompatibilityScanner(this, storageManager.compatibilityReports, errorReporter), errorReporter)
+    }
 
     lateinit var errorReporter: ErrorReporter
         private set
@@ -30,3 +35,6 @@ val Context.errorReporter: ErrorReporter
 
 val Context.storageManager: StorageManager
     get() = (applicationContext as TenBitRecApplication).storageManager
+
+val Context.compatibilityRepository: CompatibilityRepository
+    get() = (applicationContext as TenBitRecApplication).compatibilityRepository

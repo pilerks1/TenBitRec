@@ -1,14 +1,16 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
 import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
 import android.util.Range
 import androidx.camera.camera2.interop.cameraId
-import androidx.camera.core.Preview
-import androidx.camera.core.SessionConfig
+import androidx.camera.core.CameraInfo
 import androidx.camera.lifecycle.ProcessCameraProvider
 import com.pilerks1.tenbitrec.BuildConfig
+import com.pilerks1.tenbitrec.camera.camera2.CameraCapabilitiesReader
 import com.pilerks1.tenbitrec.camera.camera2.CameraCatalog
+import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
 import com.pilerks1.tenbitrec.camera.camerax.CameraXPreviewConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionFactory
@@ -17,6 +19,8 @@ import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.Resolution
+import com.pilerks1.tenbitrec.camera.model.StabilizationMode
+import com.pilerks1.tenbitrec.camera.model.StabilizationSupport
 import com.pilerks1.tenbitrec.camera.model.VideoColorOption
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
@@ -36,8 +40,9 @@ class CompatibilityScanner(
     private val store: PrivateDocumentStore,
     private val reporter: ErrorReporter
 ) {
+    /** A saved report from any other environment is outdated. */
     val environment: String = listOf(Build.MANUFACTURER, Build.MODEL, Build.FINGERPRINT,
-        Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE, BuildConfig.CAMERAX_VERSION).joinToString("|")
+        Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE, BuildConfig.CAMERAX_VERSION, SCAN_RULES_VERSION).joinToString("|")
 
     suspend fun read(): CompatibilityReport? {
         val json = store.read(COMPATIBILITY_REPORT_ID) ?: return null
@@ -75,24 +80,18 @@ class CompatibilityScanner(
             val colors = colorsByCodec.values.filterNotNull().flatten().distinct()
                 .sortedWith(compareBy({ it.bitDepth }, { it.encoding.storageId }))
             check(colors.isNotEmpty()) { "No recording capabilities" }
-            val videoStabilization = capabilities[null]?.let { caps ->
-                query("VideoCapabilities.isStabilizationSupported") { caps.isStabilizationSupported }
-            }
-            val previewStabilization = query("PreviewCapabilities.isStabilizationSupported") {
-                Preview.getPreviewCapabilities(info).isStabilizationSupported
-            }
             val boost = query("CameraInfo.isLowLightBoostSupported") { LowLightBoostPolicy.isSupported(info.isLowLightBoostSupported) }
             val preview = query("CameraXPreviewConfiguration.queryOptions") { CameraXPreviewConfiguration.queryOptions(info) }
-            val collector = Camera2ReportCollector(CameraCatalog.get(context).camera(cameraId).metadata.getOrThrow(), reporter)
-            val camera2 = collector.collect(cameraId) + CompatibilityTable("Preview · CameraX", listOf("Field", "Value"), listOf(
+            val stabilization = preview?.stabilization
+            val metadata = CameraCatalog.get(context).camera(cameraId).metadata.getOrThrow()
+            val fpsRanges = CameraCapabilitiesReader.readFpsRanges(metadata)
+            val camera2 = Camera2ReportCollector(metadata, reporter).collect(cameraId) + CompatibilityTable("Preview", listOf("Field", "Value"), listOf(
                 listOf("Dynamic ranges", preview?.dynamicRanges?.joinToString { it.displayName } ?: S.UNKNOWN.label),
-                listOf("General FPS", preview?.frameRates?.joinToString { "[${it.lower}, ${it.upper}]" } ?: S.UNKNOWN.label),
-                listOf("Stabilization", support(previewStabilization))
+                listOf("Preview FPS", preview?.frameRates?.joinToString { "[${it.lower}, ${it.upper}]" } ?: S.UNKNOWN.label)
             ))
             val cameraX = listOf(
                 CompatibilityTable("Capabilities", listOf("Field", "Value"), listOf(
-                    listOf("Video stabilization", support(videoStabilization)),
-                    listOf("Preview stabilization", support(previewStabilization)),
+                    listOf("Stabilization", stabilizationType(stabilization, query("Optical stabilization") { hasOpticalStabilization(metadata) })),
                     listOf("AE boost", support(boost))
                 )),
                 CompatibilityTable("Video codecs", listOf("Codec"), listOf(listOf("Auto")) + videoCodecs.map { listOf(it) }),
@@ -124,9 +123,7 @@ class CompatibilityScanner(
             val qualitySupport = mutableMapOf<String, Boolean?>()
             for (capture in candidates) {
                 currentCoroutineContext().ensureActive()
-                val config = CompatibilityConfiguration(capture.aspectRatio.storageId, capture.videoCodec,
-                    capture.isStabilizationEnabled, capture.resolution.storageId, capture.encoding.storageId,
-                    capture.bitDepth, capture.fps)
+                val config = CompatibilityConfiguration.of(capture)
                 val color = VideoColorOption(capture.bitDepth, capture.encoding)
                 val caps = capabilities[config.codec]
                 val supportedColors = colorsByCodec[config.codec]
@@ -145,20 +142,14 @@ class CompatibilityScanner(
                     }
                     status = when (qualitySupport[qualityKey]) { true -> S.SUPPORTED; false -> S.UNSUPPORTED; null -> S.UNKNOWN }
                 }
-                if (config.stabilization) {
-                    if (videoStabilization == false || previewStabilization == false) status = S.UNSUPPORTED
-                    else if ((videoStabilization == null || previewStabilization == null) && status != S.UNSUPPORTED) status = S.UNKNOWN
-                }
+                if (config.stabilization && stabilization == null && status == S.SUPPORTED) status = S.UNKNOWN
+                var mode = StabilizationMode.OFF
                 if (status == S.SUPPORTED) {
                     try {
-                        // Feature groups cannot coexist with the explicit production use-case options.
-                        val session = SessionConfig.Builder(listOf(
-                            CameraXSessionFactory.preview(capture, 0, previewStabilization == true),
-                            CameraXSessionFactory.video(capture, 0)
-                        )).build()
-                        if (!info.isSessionConfigSupported(session) ||
-                            Range(config.fps, config.fps) !in info.getSupportedFrameRateRanges(session)
-                        ) status = S.UNSUPPORTED
+                        val supported = CameraXSessionFactory.supportedStabilization(info, capture,
+                            stabilization ?: StabilizationSupport())
+                        status = if (supported == null) S.UNSUPPORTED else frameRateStatus(info, capture, supported, fpsRanges)
+                        if (supported != null && status != S.UNSUPPORTED) mode = supported
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
                         status = S.UNKNOWN
@@ -170,7 +161,7 @@ class CompatibilityScanner(
                     status == S.UNKNOWN || boost == null -> S.UNKNOWN
                     else -> S.CONDITIONAL
                 }
-                results += CompatibilityCombination(config, status, boostStatus)
+                results += CompatibilityCombination(config, status, boostStatus, mode)
                 if (results.size % 24 == 0) onProgress(report.copy(combinations = results.toList()))
             }
             report = report.copy(completedAt = System.currentTimeMillis(), combinations = results.toList())
@@ -178,6 +169,41 @@ class CompatibilityScanner(
             onProgress(report)
             report
         }
+
+    /** Called only for a session that binds, so the frame rate alone decides the result. */
+    private fun frameRateStatus(
+        info: CameraInfo,
+        capture: CaptureConfiguration,
+        mode: StabilizationMode,
+        camera2Ranges: List<Range<Int>>
+    ): S = when {
+        // Without a usable Camera2 list there is nothing to compare, so a session that binds is supported.
+        camera2Ranges.isEmpty() -> S.SUPPORTED
+        Range(capture.fps, capture.fps) in
+            info.getSupportedFrameRateRanges(CameraXSessionFactory.session(capture, mode)) -> S.SUPPORTED
+        camera2Ranges.any { capture.fps in it } -> S.CAMERA2_FPS
+        else -> S.UNSUPPORTED
+    }
+
+    private fun hasOpticalStabilization(metadata: CameraMetadata): Boolean? =
+        metadata[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
+            ?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON)
+
+    private fun stabilizationType(support: StabilizationSupport?, optical: Boolean?): String {
+        val digital = support?.let { it.preview || it.video }
+        return when {
+            digital == null || optical == null -> S.UNKNOWN.label
+            digital && optical -> "Optical and digital"
+            optical -> "Optical only"
+            digital -> "Digital only"
+            else -> "None"
+        }
+    }
+
+    private companion object {
+        /** Raise when changed scan code could give the same phone different results or table text. */
+        const val SCAN_RULES_VERSION = 3
+    }
 
     private fun support(value: Boolean?): String = when (value) {
         true -> S.SUPPORTED.label; false -> S.UNSUPPORTED.label; null -> S.UNKNOWN.label

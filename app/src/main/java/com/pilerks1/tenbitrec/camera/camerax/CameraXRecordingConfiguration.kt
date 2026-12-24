@@ -61,8 +61,12 @@ object CameraXRecordingConfiguration {
     fun isResolutionSupported(caps: VideoCapabilities, config: CaptureConfiguration): Boolean {
         val range = dynamicRange(config)
         val quality = config.resolution.toCameraXQuality()
-        return if (config.resolution == Resolution.HIGHEST || config.encoding == VideoEncoding.UNSPECIFIED)
-            caps.isQualitySupported(quality, range) else quality in caps.getSupportedQualities(range)
+        return when {
+            // MAX resolves to the best listed quality, and codec-specific capabilities never list it by name.
+            config.resolution == Resolution.HIGHEST -> caps.getSupportedQualities(range).isNotEmpty()
+            config.encoding == VideoEncoding.UNSPECIFIED -> caps.isQualitySupported(quality, range)
+            else -> quality in caps.getSupportedQualities(range)
+        }
     }
 
     fun diagnosticContext(config: CaptureConfiguration): Map<String, String> = mapOf(

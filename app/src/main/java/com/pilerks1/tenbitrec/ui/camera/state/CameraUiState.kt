@@ -16,6 +16,7 @@ import com.pilerks1.tenbitrec.camera.model.RecordingOptions
 import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
 import com.pilerks1.tenbitrec.camera.model.Resolution
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
 import com.pilerks1.tenbitrec.data.telemetry.CameraSample
 import com.pilerks1.tenbitrec.data.telemetry.StatsSnapshot
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlPanel
@@ -91,6 +92,11 @@ data class CameraUiState(
     val camera2Settings: Camera2Settings = Camera2Settings(),
     val isExtendManualRangesEnabled: Boolean = false,
     val isWaitToLockAeEnabled: Boolean = true,
+
+    // Compatibility
+    val isCompatibilityFilterEnabled: Boolean = true,
+    /** Null until a scan for this phone and app version is available. */
+    val compatibilityFilter: CompatibilityFilter? = null,
 
     // Storage
     val storageUri: String? = null,

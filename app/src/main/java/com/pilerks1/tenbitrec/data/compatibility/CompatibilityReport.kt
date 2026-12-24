@@ -1,9 +1,12 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
-
+import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
+import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 
 enum class CompatibilityStatus(val label: String, val symbol: String) {
     SUPPORTED("Supported", "✓"),
+    /** The session binds and only Camera2 lists the frame rate, so CameraX may record at a lower one. */
+    CAMERA2_FPS("Partially supported", "✓"),
     UNSUPPORTED("Unsupported", "×"),
     CONDITIONAL("Conditional", "◐"),
     UNKNOWN("Unknown", "?"),
@@ -30,14 +33,28 @@ data class CompatibilityConfiguration(
     companion object {
         /** Recording frame rates evaluated by every compatibility scan. */
         val SCAN_FPS = listOf(24, 30, 60)
+
+        fun of(capture: CaptureConfiguration) = CompatibilityConfiguration(
+            aspectRatio = capture.aspectRatio.storageId,
+            codec = capture.videoCodec,
+            stabilization = capture.isStabilizationEnabled,
+            resolution = capture.resolution.storageId,
+            encoding = capture.encoding.storageId,
+            depth = capture.bitDepth,
+            fps = capture.fps
+        )
     }
 }
 
-/** AE boost is a reported runtime capability, not a SessionConfig query parameter. */
+/**
+ * AE boost is a reported runtime capability, not a SessionConfig query parameter.
+ * [stabilizationMode] is what the app requests for this combination; OFF when nothing binds.
+ */
 data class CompatibilityCombination(
     val configuration: CompatibilityConfiguration,
     val status: CompatibilityStatus,
-    val boostStatus: CompatibilityStatus
+    val boostStatus: CompatibilityStatus,
+    val stabilizationMode: StabilizationMode
 )
 
 data class CompatibilityReport(

@@ -92,8 +92,18 @@ Zoom (`setZoomRatio`), metering (`startFocusAndMetering`), and low-light boost (
 
 ### Settings policy (CameraX-specific)
 
-- Preview stabilization is requested only where CameraX reports support; video stabilization is requested as set. This is the one exception to "tried as-is".
-- When the user changes codec, bit depth, or encoding, automatic selection keeps the setting they just changed and adjusts the others, preserving the most recently changed ones first. The video codec list is every codec `Recorder.getSupportedVideoMimeTypes()` reports for the device; codecs, bit depths, and encodings are grayed per camera from `getVideoCapabilities(cameraInfo, mime)`, never hidden. Offered color modes come from the reported supported combinations. A combination the device does not advertise may appear grayed out, but stays selectable; a codec with no reported combination on the camera keeps the current bit depth and encoding and is tried as-is.
+- The Stabilization switch controls digital stabilization only. `CameraXSessionFactory` picks the mode for both the bind and the compatibility scan, taking the first one CameraX accepts for the session:
+
+  | Mode | Phone support needed | `setPreviewStabilizationEnabled` | `setVideoStabilizationEnabled` |
+  | --- | --- | --- | --- |
+  | Preview + video | Preview (Android 13+) | `true` | `true` |
+  | Video | Video | Not called | `true` |
+  | Off | None, or the switch is off | `false` | `false` |
+
+  CameraX treats an explicit preview `false` as off for both streams, so it is never sent with video `true`. If CameraX accepts neither mode, the phone's best one is still requested and the bind reports the failure. This is the one exception to "tried as-is".
+- The app never sets optical stabilization; the phone decides.
+- AE FPS ranges with an upper value of 0 are dropped. With none left, the manual FPS slider is disabled.
+- When the user changes codec, bit depth, or encoding, automatic selection keeps the setting they just changed and adjusts the others, preserving the most recently changed ones first. The video codec list is every codec `Recorder.getSupportedVideoMimeTypes()` reports for the device; codecs, bit depths, and encodings are grayed per camera from `getVideoCapabilities(cameraInfo, mime)`, never hidden. Offered color modes come from the reported supported combinations. With the compatibility filter off, a combination the device does not advertise may appear grayed out but stays selectable, and a codec with no reported combination on the camera keeps the current bit depth and encoding and is tried as-is. The filter's rules are in [app-structure.md](app-structure.md#settings-and-compatibility-policy).
 - The compatibility report's Camera2 section lists the camera's `DynamicRangeProfiles`, including SMPTE 2094-50 variants that CameraX 1.7 keeps library-internal and the app therefore cannot record.
 
 ### Device checks

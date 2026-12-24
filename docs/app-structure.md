@@ -64,7 +64,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Private documents, recording destinations/output, preferences | `data/storage/` |
 | Preset schema and persistence | `data/presets/` |
 | Telemetry sampling, aggregation, thermal, models | `data/telemetry/` |
-| Compatibility scanning and persisted reports | `data/compatibility/` |
+| Compatibility scanning, persisted reports, and settings filter lookups | `data/compatibility/` |
 | Issue records, formatting, persistence, crash handling | `data/diagnostics/` |
 
 ### Grouping conventions
@@ -106,9 +106,14 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 
 ## Settings and compatibility policy
 
-- Opening the compatibility screen shows the saved report, even if the device or app environment has changed since. It scans only when no completed report exists, or when the user refreshes. The report is advisory and never blocks entry to the camera.
-- Session setup tries the requested configuration as-is. Nothing rejects a frame rate, resolution, stabilization, codec, or color combination in advance. Pipeline docs list their exceptions.
-- Options the device does not report are grayed, never hidden; a grayed option stays selectable and is tried as-is.
+- A report belongs to its environment key (phone, Android build, app version, CameraX version, and scan rules version). A saved report from any other environment is outdated and is replaced by a new scan. The scan runs in the background after the first bind attempt, when the compatibility screen opens without a current report, or when the user refreshes. It never blocks entry to the camera.
+- **Filter incompatible settings** (settings, on by default, saved in presets) blocks combinations the report marks unsupported. With it off, or before a report exists, every setting stays selectable and is tried as-is.
+  - Settings form two groups, and a choice never changes the other group. Codec, bit depth, and encoding: the last choice wins and the other two adjust, using only combinations that work with the current resolution, ratio, frame rate, and stabilization; a choice with none is grayed and can't be picked. Resolution, ratio, frame rate, and stabilization: the RES buttons skip values that don't work, and the stabilization switch stays put and shows a Toast.
+  - Green and gray (unknown) results work. Yellow works only when the combination has no green frame rate, so the 60 button skips 4K60 on the S24 while the manual FPS slider still reaches it. With manual FPS, a combination works if any scanned frame rate isn't unsupported.
+  - From a combination that is already yellow or red, a control prefers one that works, then allows any that is no worse, so the user can always leave it.
+  - A stabilization value that works in no combination is disabled and replaced, even with the filter off. Otherwise stabilization switches by itself only when the current settings can't bind with it but can the other way: when a report arrives, a preset loads, or the filter is turned on. During a recording this waits until it ends.
+- Session setup itself tries the requested configuration as-is and rejects nothing in advance. Pipeline docs list their exceptions.
+- Options the device does not report are grayed, never hidden. With the filter off, a grayed option stays selectable and is tried as-is; with it on, gray always means it can't be picked.
 - Preview frame rate and dynamic range are never rejected in advance or silently replaced.
 - When construction, binding, or recording actually fails, the app reports diagnostics and cleans up. Numeric input checks and the recording/lifecycle concurrency gates remain.
 
@@ -116,12 +121,24 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 
 What the compatibility screen reports today. The planned tabs, entries and probes are in [plan/compatibility-report.md](plan/compatibility-report.md). When a pipeline doc adds a device requirement or device check, add its report entry here, or to the plan if the pipeline is planned, in the same change.
 
-- **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen` and `CompatibilityViewModel`.
-- **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key (manufacturer, model, build fingerprint, API level, app version, CameraX version) and times; the screen shows neither and does not flag an outdated report.
+- **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `CompatibilityRepository` (the one shared report and its state, one scan at a time, created by `TenBitRecApplication`), `CompatibilityFilter` (lookups for settings), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen` and `CompatibilityViewModel`. `ui/camera/state/CompatibilityRules.kt` applies the filter to the camera settings.
+- **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key and times; the screen shows neither. Raise `SCAN_RULES_VERSION` in `CompatibilityScanner` when changed scan code could give the same phone different results or table text.
 - **CameraX tab:**
-  - The recording combination grid (aspect ratio, codec, stabilization, resolution, color, frame rate), each combination checked with `isSessionConfigSupported`, and the AE boost status.
-  - Tables: Capabilities (video and preview stabilization, AE boost), Video codecs, Audio codecs, Environment.
-- **Camera2 tab:** Hardware, Exposure, Ranges, Processing, Dynamic range profiles, Metering, and "Preview · CameraX" (CameraX preview dynamic ranges, frame rates, stabilization).
+  - A key, then the recording combination grid (aspect ratio, codec, stabilization, resolution, color, frame rate) and the AE boost status:
+
+    | `isSessionConfigSupported` | CameraX lists the frame rate for the session | A Camera2 AE range includes it | Result |
+    | --- | --- | --- | --- |
+    | Yes | Yes | Yes | Green ✓ |
+    | Yes | No | Yes | Yellow ✓ |
+    | Yes | No | No | Red × |
+    | Yes | Not checked | No usable ranges reported | Green ✓ |
+    | No | Not checked | Not checked | Red × |
+    | Query failed | | | Gray ? |
+
+  - With Stabilization on, green and yellow cells name what the session requests: P+V (preview and video) or V (video). See [camera-control.md](camera-control.md#settings-policy-camerax-specific).
+  - MAX is checked as "any quality binds". CameraX may pick a lower resolution to satisfy the other settings, and the grid doesn't show that.
+  - Tables: Capabilities (stabilization type: optical, digital, both, or none; AE boost), Video codecs, Audio codecs, Environment.
+- **Camera2 tab:** Hardware, Exposure, Ranges, Processing, Dynamic range profiles, Metering, and Preview (dynamic ranges and frame rates, from CameraX queries).
 
 ## Physical-device acceptance
 

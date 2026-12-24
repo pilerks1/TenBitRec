@@ -16,6 +16,14 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 
 function Invoke-Adb { & $Adb @args }
 function Get-AppPid { (Invoke-Adb shell pidof $Package | Out-String).Trim() }
+function Test-AppFile([string] $path) { Invoke-Adb shell "run-as $Package ls $path" 2>&1 | Out-Null; $LASTEXITCODE -eq 0 }
+# Binary-safe copy of an app-private file (path relative to the app's data folder) to the output folder.
+function Copy-AppFile([string] $path, [string] $name) {
+    if (-not (Test-AppFile $path)) { throw "No app file '$path'. Run 'prefs' to list them." }
+    $file = Join-Path (New-OutDir) $name
+    cmd /c "`"$Adb`" exec-out run-as $Package cat $path > `"$file`""
+    $file
+}
 function New-OutDir { New-Item -ItemType Directory -Force $OutDir | Out-Null; $OutDir }
 
 # Dumps the current UI and returns one object per node with text, description, checked state and center.
@@ -95,6 +103,39 @@ switch ($Action) {
         # Open camera clients and configured streams (size, format, dataspace).
         Invoke-Adb shell dumpsys media.camera | Select-String -Pattern "Active Camera Clients|Device \d+ is open|Client package|Stream\[\d+\]|Dims:|Dataspace|dataspace" | Select-Object -First 60 | ForEach-Object { $_.Line.Trim() }
     }
+    "frame" {
+        # Values the camera reported for its latest frame, which can differ from what the UI shows.
+        $dump = Invoke-Adb shell dumpsys media.camera
+        foreach ($key in "control.videoStabilizationMode", "lens.opticalStabilizationMode", "control.aeTargetFpsRange", "sensor.frameDuration", "sensor.exposureTime", "sensor.sensitivity") {
+            $hit = $dump | Select-String -CaseSensitive -SimpleMatch "$key (" -Context 0, 1 | Select-Object -First 1
+            "{0,-32} {1}" -f $key, $(if ($hit) { $hit.Context.PostContext[0].Trim() } else { "not in this dump; retry" })
+        }
+    }
+    "pull-app" { Copy-AppFile $Rest[0] (Split-Path $Rest[0] -Leaf) }
+    "push-app" {
+        # push-app <local file> <app path>: closes the app, backs up the current file, then replaces it.
+        $local = (Resolve-Path $Rest[0]).Path
+        Invoke-Adb shell input keyevent KEYCODE_HOME
+        Start-Sleep 1
+        Invoke-Adb shell am force-stop --user 0 $Package
+        if (Test-AppFile $Rest[1]) { "backup: " + (Copy-AppFile $Rest[1] ("{0:HHmmss}-backup-{1}" -f (Get-Date), (Split-Path $Rest[1] -Leaf))) }
+        Invoke-Adb push $local /data/local/tmp/tbr-push | Out-Null
+        Invoke-Adb shell "cat /data/local/tmp/tbr-push | run-as $Package sh -c 'cat > $($Rest[1])'; rm /data/local/tmp/tbr-push"
+        $written = Copy-AppFile $Rest[1] "pushed-check"
+        if ((Get-FileHash $written).Hash -ne (Get-FileHash $local).Hash) { throw "'$($Rest[1])' does not match $local after writing." }
+        Remove-Item $written
+        "replaced $($Rest[1]); the app is closed"
+    }
+    "wait" { Start-Sleep -Seconds ([double] $Rest[0]) }
+    "steps" {
+        # steps "<action args>" ...: runs actions in order in one call and stops at the first failure.
+        foreach ($step in $Rest) {
+            $name, $tail = $step -split " ", 2
+            $stepArgs = @(if ($tail) { if ($name -eq "tap-text") { $tail } else { $tail -split " " } })
+            "> $step"
+            & $PSCommandPath $name @stepArgs
+        }
+    }
     "codecs" {
         # Video encoders: media type, codec name, attributes (hardware/software).
         $lines = (Invoke-Adb shell dumpsys media.player | Out-String) -split "`n"
@@ -124,7 +165,8 @@ switch ($Action) {
         @"
 Actions: status | install | launch [testbed] | stop | clear-log | log [regex] [lines] | log-all <regex> [lines]
          crash | screen | ui | tap <x> <y> | tap-text <label> | swipe <x1> <y1> <x2> <y2> [ms] | key <KEYCODE>
-         camera | codecs | recordings [count] [pull] | prefs
+         camera | frame | codecs | recordings [count] [pull] | prefs
+         pull-app <app path> | push-app <local file> <app path> | wait <seconds> | steps "<action args>" ...
 Output folder: $OutDir (set TBR_OUT to change)
 "@
     }

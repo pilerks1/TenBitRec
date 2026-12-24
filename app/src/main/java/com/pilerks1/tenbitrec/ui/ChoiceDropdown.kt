@@ -38,7 +38,10 @@ import androidx.core.view.doOnAttach
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 import com.pilerks1.tenbitrec.ui.style.disabledContent
 
-/** Labeled dropdown row shared by settings and the compatibility report. */
+/**
+ * Labeled dropdown row shared by settings and the compatibility report. A choice that isn't
+ * [isCompatible] is only grayed as a hint; one that isn't [isSelectable] can't be picked either.
+ */
 @Composable
 fun <T> ChoiceRow(
     label: String,
@@ -46,13 +49,14 @@ fun <T> ChoiceRow(
     choices: List<Pair<T, String>>,
     onSelect: (T) -> Unit,
     isCompatible: (T) -> Boolean = { true },
+    isSelectable: (T) -> Boolean = { true },
     enabled: Boolean = true
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SettingsDimensions.rowGap),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f),
             color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.disabledContent)
-        ChoiceDropdown(value, choices, onSelect, enabled = enabled, isCompatible = isCompatible)
+        ChoiceDropdown(value, choices, onSelect, enabled = enabled, isCompatible = isCompatible, isSelectable = isSelectable)
     }
 }
 
@@ -63,7 +67,8 @@ fun <T> ChoiceDropdown(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    isCompatible: (T) -> Boolean = { true }
+    isCompatible: (T) -> Boolean = { true },
+    isSelectable: (T) -> Boolean = { true }
 ) {
     val available = enabled && choices.isNotEmpty()
     var expanded by remember(available, choices) { mutableStateOf(false) }
@@ -107,15 +112,17 @@ fun <T> ChoiceDropdown(
             PopupSystemBarsHidden()
             choices.forEach { (choice, name) ->
                 val nameWraps = name.contains(' ')
+                val selectable = isSelectable(choice)
                 DropdownMenuItem(
                     text = {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text(name, modifier = if (nameWraps) Modifier.widthIn(max = SettingsDimensions.dropdownMaxWidth) else Modifier,
-                                color = if (isCompatible(choice)) LocalContentColor.current else MaterialTheme.colorScheme.disabledContent,
+                                color = if (selectable && isCompatible(choice)) LocalContentColor.current else MaterialTheme.colorScheme.disabledContent,
                                 textAlign = TextAlign.Center,
                                 softWrap = nameWraps, overflow = TextOverflow.Clip)
                         }
                     },
+                    enabled = selectable,
                     contentPadding = PaddingValues(horizontal = SettingsDimensions.dropdownHorizontalPadding),
                     onClick = {
                         expanded = false

@@ -124,6 +124,7 @@ internal object PresetCodec {
         put("isRespectDisplayCutoutsEnabled", value.isRespectDisplayCutoutsEnabled)
         put("isExtendManualRangesEnabled", value.isExtendManualRangesEnabled)
         put("isWaitToLockAeEnabled", value.isWaitToLockAeEnabled)
+        put("isCompatibilityFilterEnabled", value.isCompatibilityFilterEnabled)
         put("gamma", JSONObject().apply {
             put("mode", value.gammaSettings.mode.name)
             put("value", value.gammaSettings.value.toDouble())
@@ -166,6 +167,8 @@ internal object PresetCodec {
         isExtendManualRangesEnabled = fields.field("isExtendManualRangesEnabled",
             defaults.isExtendManualRangesEnabled, JSONObject::getBoolean),
         isWaitToLockAeEnabled = fields.field("isWaitToLockAeEnabled", defaults.isWaitToLockAeEnabled, JSONObject::getBoolean),
+        isCompatibilityFilterEnabled = fields.field("isCompatibilityFilterEnabled",
+            defaults.isCompatibilityFilterEnabled, JSONObject::getBoolean),
         gammaSettings = decodeGamma(fields.section("gamma"), defaults.gammaSettings),
         previewSettings = fields.section("preview").let { preview ->
             PreviewSettings(

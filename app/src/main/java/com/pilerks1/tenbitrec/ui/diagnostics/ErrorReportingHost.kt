@@ -48,7 +48,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** The only owner of error dialogs and warning/info Toasts across all app screens. */
+/** The only owner of error dialogs and issue Toasts across all app screens; a blocked setting shows its own Toast. */
 @Composable
 fun ErrorReportingHost(
     reporter: ErrorReporter,

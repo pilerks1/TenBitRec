@@ -50,8 +50,19 @@ enum class PreviewDynamicRange(override val storageId: String, val displayName: 
 data class PreviewOptions(
     val frameRates: List<Range<Int>> = emptyList(),
     val dynamicRanges: List<PreviewDynamicRange> = emptyList(),
-    val isStabilizationSupported: Boolean = false
+    val stabilization: StabilizationSupport = StabilizationSupport()
 )
+
+/** The digital stabilization CameraX reports for each stream, regardless of session settings. */
+data class StabilizationSupport(val preview: Boolean = false, val video: Boolean = false)
+
+/** The digital stabilization one session requests; the user only turns stabilization on or off. */
+enum class StabilizationMode(override val storageId: String) : StorageIdentified {
+    OFF("off"),
+    /** Stabilizes the recording; the phone decides the preview. */
+    VIDEO("video"),
+    PREVIEW_AND_VIDEO("preview_and_video")
+}
 
 /** Recording and preview aspect ratios exposed by the camera UI. */
 enum class RecordingAspectRatio(
@@ -65,8 +76,6 @@ enum class RecordingAspectRatio(
 
     val landscapeRatio: Float
         get() = width.toFloat() / height.toFloat()
-
-    fun next(): RecordingAspectRatio = entries[(ordinal + 1) % entries.size]
 }
 
 /**
@@ -78,7 +87,5 @@ enum class Resolution(val qualityName: String, override val storageId: String) :
     FHD("FHD", "fhd"),
     QHD("QHD", "qhd"),
     UHD("UHD", "uhd"),
-    HIGHEST("MAX", "highest");
-
-    fun next(): Resolution = entries[(ordinal + 1) % entries.size]
+    HIGHEST("MAX", "highest")
 }

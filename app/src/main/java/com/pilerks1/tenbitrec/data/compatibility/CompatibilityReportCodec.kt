@@ -1,5 +1,7 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
+import com.pilerks1.tenbitrec.camera.model.StabilizationMode
+import com.pilerks1.tenbitrec.camera.model.fromStorageId
 import com.pilerks1.tenbitrec.data.storage.nullable
 import com.pilerks1.tenbitrec.data.storage.objects
 import com.pilerks1.tenbitrec.data.storage.putNullable
@@ -32,6 +34,7 @@ internal object CompatibilityReportCodec {
                 put("encoding", config.encoding); put("depth", config.depth); put("fps", config.fps)
             })
             put("status", result.status.name); put("boostStatus", result.boostStatus.name)
+            put("stabilizationMode", result.stabilizationMode.storageId)
         } }))
     }.toString()
 
@@ -58,7 +61,9 @@ internal object CompatibilityReportCodec {
                         config.getString("encoding"), config.getInt("depth"), config.getInt("fps")
                     ),
                     CompatibilityStatus.valueOf(item.getString("status")),
-                    CompatibilityStatus.valueOf(item.getString("boostStatus"))
+                    CompatibilityStatus.valueOf(item.getString("boostStatus")),
+                    // Absent only in reports from older scan rules, which the environment key marks outdated.
+                    fromStorageId<StabilizationMode>(item.optString("stabilizationMode")) ?: StabilizationMode.OFF
                 )
             }
         )

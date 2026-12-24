@@ -3,33 +3,14 @@ package com.pilerks1.tenbitrec.ui.compatibility
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.pilerks1.tenbitrec.data.compatibility.CompatibilityReport
-import com.pilerks1.tenbitrec.data.compatibility.CompatibilityScanner
-import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
-import com.pilerks1.tenbitrec.errorReporter
-import com.pilerks1.tenbitrec.storageManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import com.pilerks1.tenbitrec.compatibilityRepository
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-data class CompatibilityUiState(
-    val loading: Boolean = true,
-    val scanning: Boolean = false,
-    val report: CompatibilityReport? = null,
-    val failed: Boolean = false
-) {
-    val ready: Boolean get() = !loading && !scanning && !failed && report?.completedAt != null
-}
-
+/** Starts report loads for the compatibility screen; the shared repository owns the state. */
 class CompatibilityViewModel(application: Application) : AndroidViewModel(application) {
-    private val reporter = application.errorReporter
-    private val scanner = CompatibilityScanner(application, application.storageManager.compatibilityReports, reporter)
-    private val _state = MutableStateFlow(CompatibilityUiState())
-    val state = _state.asStateFlow()
+    private val repository = application.compatibilityRepository
+    val state = repository.state
     private var initialized = false
     private var job: Job? = null
 
@@ -44,25 +25,6 @@ class CompatibilityViewModel(application: Application) : AndroidViewModel(applic
 
     private fun start(refresh: Boolean) {
         if (job?.isActive == true) return
-        job = viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true, failed = false)
-            try {
-                val saved = withContext(Dispatchers.Default) { scanner.read() }
-                if (!refresh && saved?.completedAt != null) {
-                    _state.value = CompatibilityUiState(loading = false, report = saved)
-                    return@launch
-                }
-                _state.value = CompatibilityUiState(loading = false, scanning = true,
-                    report = null)
-                val report = scanner.scan { progress ->
-                    _state.value = CompatibilityUiState(loading = false, scanning = true, report = progress)
-                }
-                _state.value = CompatibilityUiState(loading = false, report = report)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                reporter.report(IssueCode.COMPATIBILITY_SCAN, "compatibilityScan", error)
-                _state.value = _state.value.copy(loading = false, scanning = false, failed = true)
-            }
-        }
+        job = viewModelScope.launch { repository.load(refresh) }
     }
 }

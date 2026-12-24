@@ -36,6 +36,7 @@ data class PresetSettings(
     val isRespectDisplayCutoutsEnabled: Boolean,
     val isExtendManualRangesEnabled: Boolean,
     val isWaitToLockAeEnabled: Boolean,
+    val isCompatibilityFilterEnabled: Boolean,
     val gammaSettings: GammaSettings,
     val previewSettings: PreviewSettings,
     val camera2Settings: Camera2Settings

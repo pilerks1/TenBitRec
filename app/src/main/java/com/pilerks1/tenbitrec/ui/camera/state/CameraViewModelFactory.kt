@@ -9,6 +9,7 @@ import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.data.telemetry.StatsManager
 import com.pilerks1.tenbitrec.data.telemetry.TelemetryCoordinator
 import com.pilerks1.tenbitrec.data.telemetry.TelemetryStore
+import com.pilerks1.tenbitrec.compatibilityRepository
 import com.pilerks1.tenbitrec.errorReporter
 import com.pilerks1.tenbitrec.storageManager
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
@@ -36,6 +37,7 @@ internal fun createCameraViewModel(application: Application, cameraRuntime: Came
         recordingStorage = storageManager.recordings,
         controlCoordinator = controlCoordinator,
         cameraRuntime = cameraRuntime,
+        compatibility = application.compatibilityRepository,
         reporter = reporter
     )
 }

@@ -2,7 +2,7 @@
 
 Status: planned, not implemented. Nothing in this doc exists in code yet; what the report shows today is in [../app-structure.md](../app-structure.md#compatibility-report). Additions to the existing tabs are planned too; headings marked (existing) name tables that exist today and stay as they are.
 
-Everything the compatibility screen will report and where each new item goes. It covers both pipelines: CameraX video, and RAW mode (photos and video) end to end, from RAW ingest through the GPU engine to the encoded file. It also measures the input and encoder input tiers, which pick each device's most efficient zero-copy path. The policy for how the report is used (advisory, grayed options, stale reports) is in [../app-structure.md](../app-structure.md#settings-and-compatibility-policy); the RAW-mode gate is in [raw/design.md](raw/design.md#device-support).
+Everything the compatibility screen will report and where each new item goes. It covers both pipelines: CameraX video, and RAW mode (photos and video) end to end, from RAW ingest through the GPU engine to the encoded file. It also measures the input and encoder input tiers, which pick each device's most efficient zero-copy path. The policy for how the report is used (settings filter, grayed options, outdated reports) is in [../app-structure.md](../app-structure.md#settings-and-compatibility-policy); the RAW-mode gate is in [raw/design.md](raw/design.md#device-support).
 
 When a planned pipeline doc adds a device requirement or device check, add its report entry here in the same change.
 
@@ -12,7 +12,7 @@ Three tabs:
 
 | Tab | Holds |
 | --- | --- |
-| **CameraX** | CameraX-only results: the recording combination grid and CameraX capabilities. Gains the "Preview · CameraX" table, moved from the Camera2 tab because it comes from CameraX queries. |
+| **CameraX** | CameraX-only results: the recording combination grid and CameraX capabilities. Gains the "Preview" table, moved from the Camera2 tab because it comes from CameraX queries. |
 | **Camera2** | What both pipelines share: the device, the display, the camera hardware, physical lenses, exposure and processing controls, and the request and result keys the app uses in both modes. Gains the Environment table, moved from the CameraX tab because it applies to both. |
 | **RAW** (new) | RAW mode from end to end, photos and video, in pipeline order: the support summary, camera selection, RAW formats and streams, sensor data, color calibration, noise, lens, capture keys, the capture probe, the GPU engine, memory, the HEIC encoder, the encode probe, later formats, the input and encoder input tiers, and video capture. |
 
@@ -37,7 +37,7 @@ All Probe entries are deferred: they are a separate, larger piece of work folded
 - **When it runs:** automatically the first time Settings › Compatibility check opens and no completed probe is saved for the current environment key; afterwards only on refresh. It runs after the static scan and shows its own progress.
 - **Releasing the camera first:** the probe needs the camera to itself. Before it starts, the app releases the camera from whichever pipeline owned it last, through `CameraRuntime`: CameraX unbinds its use cases, or the Camera2 RAW session closes its session and device. Today the CameraX session can stay bound while the compatibility screen is open, so this release step is new. When the user goes back to the camera screen, the owning pipeline binds again through its normal path, as after a background/resume.
 - **Interrupted probes:** leaving the screen, backgrounding the app, or another app taking the camera cancels the probe, releases everything it opened, and keeps the results gathered so far, marked incomplete. The next open resumes it.
-- **Results:** saved in the report's probe section with their own timestamp; a new environment key marks them stale. The rest of the report saves the key but does not check it today.
+- **Results:** saved in the report's probe section with their own timestamp; a new environment key marks them stale, as it already does for the rest of the report.
 - **What it covers:** the CameraX probe (in the CameraX tab) and every Probe entry in the RAW tab: the capture probe, the engine probe, the encoder input layout and grid, the encode probe, the input and encoder tier probes with their round trip, and the sustained RAW stream probe.
 - **Tier results:** the tier probes run once per environment key. The input tier and the encoder tier chosen for each encoder are saved with the probe results; the engine and encoders read them from there and never probe during capture. A device with no saved result uses the copy tiers.
 
@@ -124,7 +124,7 @@ Unchanged. They feed both modes through the shared request compiler.
 
 ## CameraX tab
 
-It gains "Preview · CameraX" from the Camera2 tab and loses Environment to it. The recording grid and capability tables stay. The probe adds two tables.
+It gains "Preview" from the Camera2 tab and loses Environment to it. The recording grid and capability tables stay. The probe adds two tables.
 
 ### Resolution mapping (probe, later phase)
 
@@ -172,7 +172,7 @@ Each static part lands with the milestone that first needs it ([raw/design.md](r
 
 1. **Encoder check milestone:** split the screen into tab files; add the Device and Display tables, the HEIC encoder table (13, static entries), later-format encoders (15), the RAW format, bit depth and frame-duration entries of table 3, the hardware buffer allocation entries of table 16, and the static entries of table 17. None needs the engine. Run on both S24 variants.
 2. **Curve port milestone:** the engine library is in the app, so add `describeDevice()` and the GPU engine table (11, static entries, including host pointer import and timeline semaphores), the Vulkan format entries of table 16, CPU features, and the Memory table (12). The environment key gains the engine and GPU driver versions.
-3. **Camera2 RAW session milestone:** `RawCameraSelector` and the RAW static tables (1–9), the Physical cameras and Request and result pipeline tables, and moving "Preview · CameraX" and Environment.
+3. **Camera2 RAW session milestone:** `RawCameraSelector` and the RAW static tables (1–9), the Physical cameras and Request and result pipeline tables, and moving "Preview" and Environment.
 4. **Photo slice milestone:** the summary gate wired to RAW mode.
 5. **Video slice milestone:** the video capture summary row (1) wired to recording in RAW mode.
 6. **Probe phase (later, separate work):** releasing the camera through `CameraRuntime`, the automatic first-open run, the CameraX resolution and bitrate probes, the RAW capture probe (10), the engine probe, the encoder input-layout and grid entries, the encode probe (14), the input and encoder tier probes with the round trip and `ProcessingTierSelector` (16), and the sustained RAW stream probe (17). Until it lands, every device uses the copy tiers.

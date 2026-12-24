@@ -27,6 +27,7 @@ internal fun CameraUiState.toPreset(id: String, name: String) = CameraPreset(
         isRespectDisplayCutoutsEnabled = isRespectDisplayCutoutsEnabled,
         isExtendManualRangesEnabled = isExtendManualRangesEnabled,
         isWaitToLockAeEnabled = isWaitToLockAeEnabled,
+        isCompatibilityFilterEnabled = isCompatibilityFilterEnabled,
         gammaSettings = gammaSettings,
         previewSettings = previewSettings,
         camera2Settings = camera2Settings
@@ -57,6 +58,7 @@ internal fun CameraUiState.withPreset(preset: CameraPreset): CameraUiState {
         isRespectDisplayCutoutsEnabled = settings.isRespectDisplayCutoutsEnabled,
         isExtendManualRangesEnabled = settings.isExtendManualRangesEnabled,
         isWaitToLockAeEnabled = settings.isWaitToLockAeEnabled,
+        isCompatibilityFilterEnabled = settings.isCompatibilityFilterEnabled,
         gammaSettings = settings.gammaSettings,
         previewSettings = settings.previewSettings,
         camera2Settings = settings.camera2Settings.reconcile(cameraCapabilities?.camera2Modes),

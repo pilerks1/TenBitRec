@@ -9,6 +9,8 @@ import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingManager
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionManager
 import com.pilerks1.tenbitrec.camera.model.Bitrate
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityRepository
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.data.storage.AppPreferences
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -41,10 +44,12 @@ internal class CameraViewModel(
     recordingStorage: RecordingStorageManager,
     private val controlCoordinator: CameraControlCoordinator,
     private val cameraRuntime: CameraRuntime,
+    private val compatibility: CompatibilityRepository,
     private val reporter: ErrorReporter
 ) : ViewModel() {
 
     private var recordingStartJob: Job? = null
+    private var compatibilityJob: Job? = null
 
     // --- UI State ---
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -74,7 +79,8 @@ internal class CameraViewModel(
         cameraRuntime = cameraRuntime,
         isRecordingBusy = ::isRecordingBusy,
         cancelExposureTransition = manualControls::cancelTransition,
-        applyCameraControls = { manualControls.applyCameraControls() }
+        applyCameraControls = { manualControls.applyCameraControls() },
+        onBindFinished = ::loadCompatibility
     )
     private val presets = CameraPresetController(
         uiState = _uiState,
@@ -120,6 +126,8 @@ internal class CameraViewModel(
                 "destination" to if (state.storageUri == null) "default" else "custom")
         }
         presets.initializePresets()
+
+        if (cameraRuntime.usesCameraHardware) collectCompatibility()
 
         // The recording-state collector also delivers the initial stats state.
         collectRecordingState()
@@ -242,7 +250,23 @@ internal class CameraViewModel(
 
     fun finishManualControlInteraction() = manualControls.applyCameraControls()
 
+    /** Runs once, after the first bind attempt so it never delays the preview. A failure here only leaves the filter inactive. */
+    private fun loadCompatibility() {
+        if (compatibilityJob != null) return
+        compatibilityJob = viewModelScope.launch { compatibility.load(notifyFailure = false) }
+    }
+
     // --- State Collection ---
+    /** Progress and failed refreshes leave the previous filter in place. */
+    private fun collectCompatibility() {
+        viewModelScope.launch {
+            compatibility.state.mapNotNull { state -> state.report.takeIf { state.ready } }.collect { report ->
+                _uiState.update { it.copy(compatibilityFilter = CompatibilityFilter(report)) }
+                settings.correctStabilization()
+            }
+        }
+    }
+
     private fun collectRecordingState() {
         viewModelScope.launch {
             var wasRecording = false
@@ -255,6 +279,8 @@ internal class CameraViewModel(
                     updateRecordingStats(false, _uiState.value.storageUri)
                     // Apply a rebind that was deferred so it would not interrupt the recording.
                     binding.onRecordingFinalized()
+                    // A scan that finished during the recording may have found a needed change.
+                    settings.correctStabilization()
                 }
             }
         }

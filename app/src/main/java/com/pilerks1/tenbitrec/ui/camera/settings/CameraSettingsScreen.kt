@@ -20,6 +20,10 @@ import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
+import com.pilerks1.tenbitrec.ui.camera.state.RecordingSetting
+import com.pilerks1.tenbitrec.ui.camera.state.canSelect
+import com.pilerks1.tenbitrec.ui.camera.state.isFilteringSettings
+import com.pilerks1.tenbitrec.ui.camera.state.stabilizationControl
 import com.pilerks1.tenbitrec.ui.style.HeadingDimensions
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 
@@ -38,6 +42,8 @@ internal fun CameraSettingsScreen(
     val onClose = { onEvent(CameraUiEvent.CloseSettings) }
     BackHandler(onBack = onClose)
     val options = state.recordingOptions
+    // With the filter active, gray always means the choice can't be picked, so the hint-only gray is off.
+    val filtering = state.isFilteringSettings
     TitledScreen(title = stringResource(R.string.ui_settings), onNavigateUp = onClose) { padding ->
         Column(
             modifier = Modifier
@@ -70,12 +76,13 @@ internal fun CameraSettingsScreen(
                 videoCodec = state.videoCodec,
                 videoCodecs = options.videoCodecs,
                 onVideoCodecChange = { onEvent(CameraUiEvent.SetVideoCodec(it)) },
-                compatibleVideoCodecs = options.colorsByVideoCodec.filterValues {
+                compatibleVideoCodecs = if (filtering) null else options.colorsByVideoCodec.filterValues {
                     VideoColorOption(state.videoBitDepth, state.encoding) in it
                 }.keys,
+                isVideoCodecSelectable = { state.canSelect(RecordingSetting.CODEC, state.copy(videoCodec = it)) },
                 bitrate = state.bitrate,
                 onBitrateChange = { onEvent(CameraUiEvent.SetBitrate(it)) },
-                isStabilizationEnabled = state.isStabilizationEnabled,
+                stabilization = state.stabilizationControl(),
                 onStabilizationChange = { onEvent(CameraUiEvent.SetStabilization(it)) }
             )
 
@@ -84,7 +91,9 @@ internal fun CameraSettingsScreen(
             ColorSettingsSection(
                 bitDepth = state.videoBitDepth,
                 colors = options.allColors(),
-                compatibleColors = options.colors(state.videoCodec),
+                compatibleColors = if (filtering) null else options.colors(state.videoCodec),
+                isBitDepthSelectable = { state.canSelect(RecordingSetting.BIT_DEPTH, state.copy(videoBitDepth = it)) },
+                isEncodingSelectable = { state.canSelect(RecordingSetting.ENCODING, state.copy(encoding = it)) },
                 onBitDepthChange = { onEvent(CameraUiEvent.SetVideoBitDepth(it)) },
                 encoding = state.encoding,
                 onEncodingChange = { onEvent(CameraUiEvent.SetEncoding(it)) }
@@ -141,6 +150,16 @@ internal fun CameraSettingsScreen(
             StorageSettingsSection(
                 storageUri = state.storageUri,
                 onStorageUriSelected = { onEvent(CameraUiEvent.SetStorageUri(it)) }
+            )
+
+            SectionDivider()
+
+            SectionTitle(stringResource(R.string.ui_compatibility))
+            HdrSettingsSwitchRow(
+                label = stringResource(R.string.ui_filter_incompatible_settings),
+                description = stringResource(R.string.ui_filter_incompatible_settings_description),
+                checked = state.isCompatibilityFilterEnabled,
+                onCheckedChange = { onEvent(CameraUiEvent.SetCompatibilityFilter(it)) }
             )
 
             Spacer(modifier = Modifier.height(SettingsDimensions.navigationGap))

@@ -43,6 +43,7 @@ internal object CompatibilityDimensions {
     val tableTitleVerticalPadding = 8.dp
     val columnTextPadding = 16.dp
     val columnMaxWidth = 230.dp
+    val keySymbolWidth = 32.dp
 }
 
 /** Existing UI dimensions, grouped by their visual purpose. */

@@ -5,7 +5,6 @@ import com.pilerks1.tenbitrec.camera.model.Bitrate
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.GammaMode
-import com.pilerks1.tenbitrec.camera.model.VideoColorOption
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import com.pilerks1.tenbitrec.data.storage.AppPreferences
@@ -30,19 +29,9 @@ internal class CameraSettingsController(
     fun onEvent(event: CameraUiEvent.SettingsEvent) {
         when (event) {
             // Draft settings modifications (saved only by Add/Save)
-            is CameraUiEvent.CycleFps -> updateSettings(requiresHardRebind = true) { state ->
-                state.copy(selectedFps = when (state.selectedFps) { 24 -> 30; 30 -> 60; else -> 24 })
-            }
-            is CameraUiEvent.CycleResolution -> {
-                updateSettings(requiresHardRebind = true) { state ->
-                    state.copy(selectedResolution = state.selectedResolution.next())
-                }
-            }
-            is CameraUiEvent.CycleAspectRatio -> {
-                updateSettings(requiresHardRebind = true) { state ->
-                    state.copy(selectedAspectRatio = state.selectedAspectRatio.next())
-                }
-            }
+            is CameraUiEvent.CycleFps -> updateSettings(requiresHardRebind = true) { it.withNextFps() }
+            is CameraUiEvent.CycleResolution -> updateSettings(requiresHardRebind = true) { it.withNextResolution() }
+            is CameraUiEvent.CycleAspectRatio -> updateSettings(requiresHardRebind = true) { it.withNextAspectRatio() }
 
             // Encoding & Gamma
             is CameraUiEvent.SetVideoBitDepth -> selectVideoConfiguration(
@@ -68,6 +57,10 @@ internal class CameraSettingsController(
                 updateSettings(requiresHardRebind = true) { it.copy(bitrate = event.bitrate) }
             }
             is CameraUiEvent.SetStabilization -> updateSettings(requiresHardRebind = true) { it.copy(isStabilizationEnabled = event.enabled) }
+            is CameraUiEvent.SetCompatibilityFilter -> {
+                updatePresentation { it.copy(isCompatibilityFilterEnabled = event.enabled) }
+                correctStabilization()
+            }
             is CameraUiEvent.SetCamera2OverrideEnabled -> {
                 if (event.control != Camera2Control.CONTROL_AF_MODE || !uiState.value.manualControlsState.isManualFocus) {
                     updateCamera2Settings { settings ->
@@ -171,30 +164,18 @@ internal class CameraSettingsController(
         applyCameraControls()
     }
 
-    private enum class RecordingSetting { CODEC, BIT_DEPTH, ENCODING }
-
-    private var recordingPriority = listOf(RecordingSetting.CODEC, RecordingSetting.BIT_DEPTH, RecordingSetting.ENCODING)
+    private var recordingPriority = RecordingSetting.entries.toList()
 
     private fun selectVideoConfiguration(touched: RecordingSetting, requested: CameraUiState) {
-        val options = uiState.value.recordingOptions
-        val combinations = options.colorsByVideoCodec.flatMap { (codec, colors) -> colors.map { codec to it } }
-        fun matches(candidate: Pair<String?, VideoColorOption>, setting: RecordingSetting): Boolean = when (setting) {
-            RecordingSetting.CODEC -> candidate.first == requested.videoCodec
-            RecordingSetting.BIT_DEPTH -> candidate.second.bitDepth == requested.videoBitDepth
-            RecordingSetting.ENCODING -> candidate.second.encoding == requested.encoding
-        }
-        // Keep the touched value, then preserve the other values in most-recently-touched order.
-        val remaining = recordingPriority.filter { it != touched }
-        val selected = combinations.filter { matches(it, touched) }.maxWithOrNull(
-            compareBy<Pair<String?, VideoColorOption>> { matches(it, remaining[0]) }
-                .thenBy { matches(it, remaining[1]) }
-        ) ?: if (touched == RecordingSetting.CODEC) {
-            // A codec with no reported combination on this camera is still tried as-is.
-            requested.videoCodec to VideoColorOption(requested.videoBitDepth, requested.encoding)
-        } else return
-        recordingPriority = listOf(touched) + remaining
-        updateSettings(requiresHardRebind = true) {
-            it.copy(videoCodec = selected.first, videoBitDepth = selected.second.bitDepth, encoding = selected.second.encoding)
-        }
+        if (uiState.value.withVideoSelection(touched, requested, recordingPriority) == null) return
+        val priority = recordingPriority
+        recordingPriority = listOf(touched) + priority.filter { it != touched }
+        updateSettings(requiresHardRebind = true) { it.withVideoSelection(touched, requested, priority) ?: it }
+    }
+
+    /** Applies a needed stabilization change once no recording is running; the caller retries after one. */
+    fun correctStabilization() {
+        if (isRecordingBusy() || uiState.value.withStabilizationCorrected() == uiState.value) return
+        updateSettings(requiresHardRebind = true) { it.withStabilizationCorrected() }
     }
 }

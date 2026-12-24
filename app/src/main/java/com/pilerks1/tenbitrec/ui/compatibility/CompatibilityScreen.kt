@@ -53,8 +53,10 @@ import androidx.compose.ui.unit.Dp
 import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.Resolution
+import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityConfiguration
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityReport
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityState
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityStatus
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityTable
 import com.pilerks1.tenbitrec.ui.ChoiceRow
@@ -66,7 +68,7 @@ import com.pilerks1.tenbitrec.ui.style.CompatibilityDimensions
 
 @Composable
 fun CompatibilityScreen(
-    state: CompatibilityUiState,
+    state: CompatibilityState,
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onRetry: () -> Unit,
@@ -122,14 +124,17 @@ fun CompatibilityScreen(
 private fun CameraXReport(report: CompatibilityReport) {
     var ratio by rememberSaveable { mutableStateOf(RecordingAspectRatio.FOUR_THREE.storageId) }
     var codec by rememberSaveable { mutableStateOf<String?>(null) }
-    var stabilization by rememberSaveable { mutableStateOf(true) }
+    var stabilization by rememberSaveable {
+        mutableStateOf(report.combinations.any { it.configuration.stabilization && it.status != CompatibilityStatus.UNSUPPORTED })
+    }
     var boost by rememberSaveable { mutableStateOf(false) }
     val index = remember(report) { report.combinations.associateBy { it.configuration } }
     val scanFps = CompatibilityConfiguration.SCAN_FPS
     val headers = listOf("Color") + scanFps.map { "$it FPS" }
-    val widths = columnWidths(headers, report.colors.map { listOf(it.label) + scanFps.map { "✓" } })
+    val widths = columnWidths(headers, report.colors.map { listOf(it.label) + scanFps.map { "✓ $PREVIEW_VIDEO_LABEL" } })
     val scroll = rememberScrollState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.reportGap)) {
+        item { CompatibilityKey(showStabilization = stabilization, showBoost = boost) }
         item {
             Choice(stringResource(R.string.ui_aspect_ratio), ratio, RecordingAspectRatio.entries.map { it.storageId to it.displayLabel }) { ratio = it }
             Choice(stringResource(R.string.ui_video_codec), codec, listOf(null to "Auto") + report.videoCodecs.map { it to it }) { codec = it }
@@ -152,9 +157,23 @@ private fun CameraXReport(report: CompatibilityReport) {
                             color.encoding, color.depth, fps)
                         val combination = index[key]
                         val status = combination?.let { if (boost) it.boostStatus else it.status } ?: CompatibilityStatus.UNKNOWN
-                        Box(Modifier.semantics { contentDescription = "$fps FPS · ${status.label}" }.cell(widths[column + 1], MaterialTheme.colorScheme.outlineVariant),
+                        val mode = combination?.stabilizationMode?.takeIf {
+                            status == CompatibilityStatus.SUPPORTED || status == CompatibilityStatus.CAMERA2_FPS
+                        }
+                        val modeLabel = when (mode) {
+                            StabilizationMode.PREVIEW_AND_VIDEO -> PREVIEW_VIDEO_LABEL
+                            StabilizationMode.VIDEO -> VIDEO_LABEL
+                            StabilizationMode.OFF, null -> null
+                        }
+                        val modeDescription = when (mode) {
+                            StabilizationMode.PREVIEW_AND_VIDEO -> " · " + stringResource(R.string.ui_key_stabilization_preview_video)
+                            StabilizationMode.VIDEO -> " · " + stringResource(R.string.ui_key_stabilization_video)
+                            StabilizationMode.OFF, null -> ""
+                        }
+                        Box(Modifier.semantics { contentDescription = "$fps FPS · ${status.label}$modeDescription" }.cell(widths[column + 1], MaterialTheme.colorScheme.outlineVariant),
                             contentAlignment = Alignment.Center) {
-                            Text(status.symbol, color = statusColor(status), style = MaterialTheme.typography.titleMedium)
+                            Text(if (modeLabel == null) status.symbol else "${status.symbol} $modeLabel", color = statusColor(status), softWrap = false,
+                                style = if (modeLabel == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall)
                         }
                     }
                 } }
@@ -163,6 +182,36 @@ private fun CameraXReport(report: CompatibilityReport) {
         items(report.cameraX) { ReportTable(it) }
     }
 }
+
+/** Explains the grid's symbols, listing only those the current pickers can show. */
+@Composable
+private fun CompatibilityKey(showStabilization: Boolean, showBoost: Boolean) {
+    Column {
+        Text(stringResource(R.string.ui_key), style = MaterialTheme.typography.titleMedium)
+        if (showBoost) KeyRow(CompatibilityStatus.CONDITIONAL, stringResource(R.string.ui_key_conditional)) else {
+            KeyRow(CompatibilityStatus.SUPPORTED, stringResource(R.string.ui_key_supported))
+            KeyRow(CompatibilityStatus.CAMERA2_FPS, stringResource(R.string.ui_key_camera2_fps))
+        }
+        KeyRow(CompatibilityStatus.UNSUPPORTED, stringResource(R.string.ui_key_unsupported))
+        KeyRow(CompatibilityStatus.UNKNOWN, stringResource(R.string.ui_key_unknown))
+        if (showStabilization && !showBoost) {
+            KeyRow(PREVIEW_VIDEO_LABEL, Color.Unspecified, stringResource(R.string.ui_key_stabilization_preview_video))
+            KeyRow(VIDEO_LABEL, Color.Unspecified, stringResource(R.string.ui_key_stabilization_video))
+        }
+    }
+}
+
+@Composable
+private fun KeyRow(status: CompatibilityStatus, meaning: String) = KeyRow(status.symbol, statusColor(status), meaning)
+
+@Composable
+private fun KeyRow(symbol: String, color: Color, meaning: String) = Row {
+    Text(symbol, Modifier.width(CompatibilityDimensions.keySymbolWidth), color = color, style = MaterialTheme.typography.bodySmall)
+    Text(meaning, style = MaterialTheme.typography.bodySmall)
+}
+
+private const val PREVIEW_VIDEO_LABEL = "P+V"
+private const val VIDEO_LABEL = "V"
 
 @Composable
 private fun <T> Choice(label: String, value: T, choices: List<Pair<T, String>>, onSelect: (T) -> Unit) =
@@ -226,6 +275,7 @@ private fun columnWidths(columns: List<String>, rows: List<List<String>>): List<
 @Composable
 private fun statusColor(status: CompatibilityStatus): Color = when (status) {
     CompatibilityStatus.SUPPORTED -> AppColors.Status.good
+    CompatibilityStatus.CAMERA2_FPS -> AppColors.Status.warning
     CompatibilityStatus.UNSUPPORTED -> AppColors.Status.critical
     CompatibilityStatus.CONDITIONAL -> AppColors.Status.elevated
     CompatibilityStatus.UNKNOWN, CompatibilityStatus.NOT_REPORTED -> MaterialTheme.colorScheme.onSurfaceVariant

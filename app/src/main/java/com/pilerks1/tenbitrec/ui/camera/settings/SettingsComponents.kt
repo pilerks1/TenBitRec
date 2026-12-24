@@ -13,6 +13,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -21,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
+import com.pilerks1.tenbitrec.ui.style.disabledContent
 
 /** Primary-colored title shown above each settings section. */
 @Composable
@@ -40,21 +43,24 @@ fun SectionDivider() {
     HorizontalDivider(modifier = Modifier.padding(vertical = SettingsDimensions.dividerVerticalPadding))
 }
 
+/** [showOffColors] keeps a switch tappable in either position but draws it in the off colors. */
 @Composable
 fun HdrSettingsSwitchRow(
     label: String,
     description: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    showOffColors: Boolean = false
 ) {
+    val colors = SwitchDefaults.colors()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = label)
+            Text(text = label, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.disabledContent)
             if (description != null) {
                 Text(text = description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -62,7 +68,13 @@ fun HdrSettingsSwitchRow(
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            colors = if (!showOffColors) colors else colors.copy(
+                checkedThumbColor = colors.uncheckedThumbColor,
+                checkedTrackColor = colors.uncheckedTrackColor,
+                checkedBorderColor = colors.uncheckedBorderColor,
+                checkedIconColor = colors.uncheckedIconColor
+            )
         )
     }
 }

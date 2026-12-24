@@ -27,6 +27,10 @@ object CameraCapabilitiesReader {
             }?.distinct()?.sorted().orEmpty()
         })
 
+    /** The camera's auto-exposure FPS ranges; ranges such as [0, 0] carry no usable rate and are dropped. */
+    fun readFpsRanges(metadata: ReportedCameraMetadata): List<Range<Int>> =
+        metadata[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]?.filter { it.upper > 0 }.orEmpty()
+
     /**
      * Projects reported Camera2 metadata and separately supplied CameraX support into app controls.
      * Absent optional metadata reads as null; it is never treated as an error.
@@ -53,7 +57,7 @@ object CameraCapabilitiesReader {
         val evStep = camera2Info[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]
 
         // 5. FPS Ranges
-        val fpsRanges = camera2Info[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]?.toList().orEmpty()
+        val fpsRanges = readFpsRanges(camera2Info)
         val maxFrameDurationNanos = camera2Info[CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION]
         val supportsAeLock = camera2Info[CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE] == true
         val hasVariablePostRawSensitivityBoost = postRawSensitivityBoostRange?.let { it.lower != it.upper } == true
