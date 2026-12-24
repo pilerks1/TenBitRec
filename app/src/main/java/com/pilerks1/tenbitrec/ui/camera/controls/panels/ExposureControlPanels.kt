@@ -138,7 +138,7 @@ internal fun ExposureCompensationControlPanel(
         layoutLabels = scale.layoutLabels,
         onValueChange = { onSetEv(true, scale.value(it)) },
         onValueChangeFinished = onManualControlInteractionFinished,
-        primaryButtonText = stringResource(R.string.ui_res),
+        primaryButtonText = stringResource(R.string.ui_rst),
         modeKey = isManualEv,
         sliderEnabled = !aeIsOff,
         primaryButtonStage = when {

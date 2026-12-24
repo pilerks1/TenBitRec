@@ -138,7 +138,7 @@ fun ManualResetButton(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = stringResource(R.string.ui_res),
+            text = stringResource(R.string.ui_rst),
             color = ControlStage.ON.contentColor,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,

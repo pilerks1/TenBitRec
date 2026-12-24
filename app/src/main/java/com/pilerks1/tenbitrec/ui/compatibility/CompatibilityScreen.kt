@@ -24,19 +24,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,13 +58,11 @@ import com.pilerks1.tenbitrec.data.compatibility.CompatibilityReport
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityStatus
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityTable
 import com.pilerks1.tenbitrec.ui.ChoiceRow
+import com.pilerks1.tenbitrec.ui.HeadingIconButton
+import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.camera.SystemUiManagement
 import com.pilerks1.tenbitrec.ui.style.AppColors
 import com.pilerks1.tenbitrec.ui.style.CompatibilityDimensions
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Composable
 fun CompatibilityScreen(
@@ -83,15 +77,11 @@ fun CompatibilityScreen(
     SystemUiManagement()
     BackHandler { onNavigateBack() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.ui_device_compatibility)) }, navigationIcon = {
-                IconButton(onClick = onNavigateUp) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_back))
-                }
-            }, actions = {
-                if (hardwareEnabled && state.ready) TextButton(onClick = onRefresh) { Text(stringResource(R.string.ui_refresh)) }
-            })
+    TitledScreen(
+        title = stringResource(R.string.ui_device_compatibility),
+        onNavigateUp = onNavigateUp,
+        actions = {
+            if (hardwareEnabled && state.ready) HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh), onRefresh)
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -114,14 +104,9 @@ fun CompatibilityScreen(
                 }
                 state.report != null -> {
                     val report = state.report
-                    Column(Modifier.padding(horizontal = CompatibilityDimensions.screenPadding, vertical = CompatibilityDimensions.summaryVerticalPadding)) {
-                        Text(stringResource(R.string.ui_camera_report_status, report.cameraId,
-                            stringResource(if (state.stale) R.string.ui_stale else R.string.ui_current)))
-                        Text(timestampFormatter.format(Instant.ofEpochMilli(report.completedAt ?: report.startedAt)), style = MaterialTheme.typography.bodySmall)
-                    }
                     PrimaryTabRow(selectedTabIndex = tab) {
-                        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.ui_camerax)) })
-                        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.ui_camera2)) })
+                        Tab(selected = tab == 0, onClick = { tab = 0 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camerax)) })
+                        Tab(selected = tab == 1, onClick = { tab = 1 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camera2)) })
                     }
                     if (tab == 0) CameraXReport(report) else LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -245,6 +230,3 @@ private fun statusColor(status: CompatibilityStatus): Color = when (status) {
     CompatibilityStatus.CONDITIONAL -> AppColors.Status.elevated
     CompatibilityStatus.UNKNOWN, CompatibilityStatus.NOT_REPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
 }
-
-private val timestampFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())

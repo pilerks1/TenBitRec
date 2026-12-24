@@ -20,8 +20,7 @@ data class CompatibilityUiState(
     val loading: Boolean = true,
     val scanning: Boolean = false,
     val report: CompatibilityReport? = null,
-    val failed: Boolean = false,
-    val stale: Boolean = false
+    val failed: Boolean = false
 ) {
     val ready: Boolean get() = !loading && !scanning && !failed && report?.completedAt != null
 }
@@ -50,8 +49,7 @@ class CompatibilityViewModel(application: Application) : AndroidViewModel(applic
             try {
                 val saved = withContext(Dispatchers.Default) { scanner.read() }
                 if (!refresh && saved?.completedAt != null) {
-                    _state.value = CompatibilityUiState(loading = false, report = saved,
-                        stale = saved.environment != scanner.environment)
+                    _state.value = CompatibilityUiState(loading = false, report = saved)
                     return@launch
                 }
                 _state.value = CompatibilityUiState(loading = false, scanning = true,

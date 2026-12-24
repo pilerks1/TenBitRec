@@ -44,6 +44,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Application: crash handler, `StorageManager`/`ErrorReporter` singletons, CameraX config | `TenBitRecApplication.kt` |
 | Root navigation (private `AppScreen` enum), permission message | `ui/AppContent.kt` |
 | Shared choice row/dropdown used by settings and compatibility | `ui/ChoiceDropdown.kt` |
+| Shared page heading (pinned top bar with back button) used by settings, compatibility, and diagnostics | `ui/TitledScreen.kt` |
 | Theme, colors, dimensions, explicit typography | `ui/style/` (`AppTheme`, `UiDimensions`, `UiTextStyles`) |
 | Camera lifecycle/ViewModel integration and rendering | `ui/camera/CameraRoute.kt`, `CameraScreen.kt` |
 | Orientation, rotation, brightness, system UI, screen timeout effects | `ui/camera/CameraWindowEffects.kt` |
@@ -105,7 +106,7 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 
 ## Settings and compatibility policy
 
-- Opening the compatibility screen shows the saved report, marked stale if the device or app environment changed. It scans only when no completed report exists, or when the user refreshes. The report is advisory and never blocks entry to the camera.
+- Opening the compatibility screen shows the saved report, even if the device or app environment has changed since. It scans only when no completed report exists, or when the user refreshes. The report is advisory and never blocks entry to the camera.
 - Session setup tries the requested configuration as-is. Nothing rejects a frame rate, resolution, stabilization, codec, or color combination in advance. Pipeline docs list their exceptions.
 - Options the device does not report are grayed, never hidden; a grayed option stays selectable and is tried as-is.
 - Preview frame rate and dynamic range are never rejected in advance or silently replaced.
@@ -116,7 +117,7 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 What the compatibility screen reports today. The planned tabs, entries and probes are in [plan/compatibility-report.md](plan/compatibility-report.md). When a pipeline doc adds a device requirement or device check, add its report entry here, or to the plan if the pipeline is planned, in the same change.
 
 - **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen` and `CompatibilityViewModel`.
-- **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved and marked stale when the environment key (manufacturer, model, build fingerprint, API level, app version, CameraX version) changes.
+- **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key (manufacturer, model, build fingerprint, API level, app version, CameraX version) and times; the screen shows neither and does not flag an outdated report.
 - **CameraX tab:**
   - The recording combination grid (aspect ratio, codec, stabilization, resolution, color, frame rate), each combination checked with `isSessionConfigSupported`, and the AE boost status.
   - Tables: Capabilities (video and preview stabilization, AE boost), Video codecs, Audio codecs, Environment.

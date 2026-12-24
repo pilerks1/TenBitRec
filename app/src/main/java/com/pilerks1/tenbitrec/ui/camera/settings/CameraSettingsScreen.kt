@@ -3,14 +3,12 @@ package com.pilerks1.tenbitrec.ui.camera.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -19,8 +17,10 @@ import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.GammaMode
 import com.pilerks1.tenbitrec.camera.model.VideoColorOption
 import com.pilerks1.tenbitrec.data.presets.PresetManager
+import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
+import com.pilerks1.tenbitrec.ui.style.HeadingDimensions
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 
 /**
@@ -38,14 +38,14 @@ internal fun CameraSettingsScreen(
     val onClose = { onEvent(CameraUiEvent.CloseSettings) }
     BackHandler(onBack = onClose)
     val options = state.recordingOptions
-    Surface(modifier = Modifier.fillMaxSize()) {
+    TitledScreen(title = stringResource(R.string.ui_settings), onNavigateUp = onClose) { padding ->
         Column(
             modifier = Modifier
+                .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(SettingsDimensions.screenPadding)
+                .padding(horizontal = SettingsDimensions.screenPadding)
+                .padding(top = HeadingDimensions.contentGap, bottom = SettingsDimensions.screenPadding)
         ) {
-            SettingsHeader(onClose = onClose)
-
             PresetSettingsSection(
                 currentPreset = state.currentPresetName,
                 isDefaultPreset = state.currentPresetId == PresetManager.DEFAULT_ID,

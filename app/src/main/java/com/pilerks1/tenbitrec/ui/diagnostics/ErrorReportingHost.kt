@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,17 +17,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,7 +39,10 @@ import com.pilerks1.tenbitrec.data.diagnostics.ErrorReportState
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueRecord
 import com.pilerks1.tenbitrec.data.diagnostics.IssueSeverity
+import com.pilerks1.tenbitrec.ui.HeadingIconButton
+import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.style.DiagnosticsDimensions
+import com.pilerks1.tenbitrec.ui.style.HeadingDimensions
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -73,34 +72,26 @@ fun ErrorReportingHost(
 
     if (showHistory) {
         BackHandler { onShowHistoryChange(false) }
-        Surface(Modifier.fillMaxSize()) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = { Text(stringResource(R.string.diagnostics_title)) },
-                        navigationIcon = {
-                            IconButton(onClick = onNavigateUp) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ui_back))
-                            }
-                        },
-                        actions = {
-                            TextButton(onClick = reporter::clearHistory) { Text(stringResource(R.string.diagnostics_clear)) }
-                        }
-                    )
-                }
-            ) { padding ->
-                Column(Modifier.padding(padding).fillMaxSize().padding(DiagnosticsDimensions.screenPadding)) {
-                    if (!state.persistenceAvailable) Text(stringResource(R.string.diagnostics_memory_only))
-                    if (state.history.isEmpty()) Text(stringResource(R.string.diagnostics_empty), Modifier.padding(top = DiagnosticsDimensions.emptyTopPadding))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(DiagnosticsDimensions.historyGap), modifier = Modifier.weight(1f)) {
-                        items(state.history, key = { it.id }) { issue ->
-                            OutlinedCard(onClick = { selectedId = issue.id; expanded = false }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(DiagnosticsDimensions.recordPadding)) {
-                                    Text(stringResource(issue.code.message))
-                                    reporter.settingsSummary(issue)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                    Text(timestampFormatter.format(Instant.ofEpochMilli(issue.timestamp)), style = MaterialTheme.typography.bodySmall)
-                                    Text(stringResource(R.string.diagnostics_occurrences, issue.occurrences), style = MaterialTheme.typography.bodySmall)
-                                }
+        TitledScreen(
+            title = stringResource(R.string.diagnostics_title),
+            onNavigateUp = onNavigateUp,
+            actions = { HeadingIconButton(Icons.Default.Delete, stringResource(R.string.diagnostics_clear), reporter::clearHistory) }
+        ) { padding ->
+            Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = DiagnosticsDimensions.screenPadding)) {
+                if (!state.persistenceAvailable) Text(stringResource(R.string.diagnostics_memory_only), Modifier.padding(top = HeadingDimensions.contentGap))
+                if (state.history.isEmpty()) Text(stringResource(R.string.diagnostics_empty), Modifier.padding(top = HeadingDimensions.contentGap))
+                LazyColumn(
+                    contentPadding = PaddingValues(top = HeadingDimensions.contentGap, bottom = DiagnosticsDimensions.screenPadding),
+                    verticalArrangement = Arrangement.spacedBy(DiagnosticsDimensions.historyGap),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(state.history, key = { it.id }) { issue ->
+                        OutlinedCard(onClick = { selectedId = issue.id; expanded = false }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(DiagnosticsDimensions.recordPadding)) {
+                                Text(stringResource(issue.code.message))
+                                reporter.settingsSummary(issue)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                Text(timestampFormatter.format(Instant.ofEpochMilli(issue.timestamp)), style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.diagnostics_occurrences, issue.occurrences), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
