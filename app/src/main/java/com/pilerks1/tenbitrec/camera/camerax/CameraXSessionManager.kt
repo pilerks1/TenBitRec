@@ -298,7 +298,8 @@ class CameraXSessionManager(
                 invalidateAttachment()
             }
             reporter.report(if (bindingCompleted) IssueCode.CAMERA_SETUP else IssueCode.CAMERA_CONFIGURATION,
-                "bindCamera", exc, CameraXRecordingConfiguration.diagnosticContext(config))
+                "bindCamera", exc, CameraXRecordingConfiguration.diagnosticContext(config),
+                cause = if (bindingCompleted) null else CameraXIssueCauses.ofBindFailure(exc))
             request.onResult(BindOutcome.Failed)
         }
     }
@@ -369,7 +370,8 @@ class CameraXSessionManager(
             val error = state.error
             if (error != null && error.code != previousCode) {
                 reporter.report(IssueCode.CAMERA_RUNTIME, "cameraState", error.cause,
-                    mapOf("platformCode" to error.code.toString(), "cameraId" to info.cameraId))
+                    mapOf("platformCode" to error.code.toString(), "cameraId" to info.cameraId),
+                    cause = CameraXIssueCauses.ofCameraState(error.code))
             }
             previousCode = error?.code
         }

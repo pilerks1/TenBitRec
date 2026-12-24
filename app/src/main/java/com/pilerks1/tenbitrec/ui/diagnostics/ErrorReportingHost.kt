@@ -1,7 +1,5 @@
 package com.pilerks1.tenbitrec.ui.diagnostics
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -9,20 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +27,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pilerks1.tenbitrec.R
+import com.pilerks1.tenbitrec.data.compatibility.CompatibilityState
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReportState
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueRecord
@@ -43,6 +36,7 @@ import com.pilerks1.tenbitrec.ui.HeadingIconButton
 import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.style.DiagnosticsDimensions
 import com.pilerks1.tenbitrec.ui.style.HeadingDimensions
+import kotlinx.coroutines.flow.StateFlow
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -54,14 +48,15 @@ fun ErrorReportingHost(
     reporter: ErrorReporter,
     showHistory: Boolean,
     onShowHistoryChange: (Boolean) -> Unit,
-    onNavigateUp: () -> Unit
+    onNavigateUp: () -> Unit,
+    compatibility: StateFlow<CompatibilityState>,
+    onOpenCompatibility: (() -> Unit)?
 ) {
     // Collection is STARTED-scoped, so issues raised while stopped surface on return.
     val state by reporter.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
     var selectedId by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf(false) }
     val toasts = state.pendingIssues().filter { it.code.severity != IssueSeverity.ERROR }
     LaunchedEffect(toasts, reporter, context, resources) {
         toasts.forEach { issue ->
@@ -86,9 +81,10 @@ fun ErrorReportingHost(
                     modifier = Modifier.weight(1f)
                 ) {
                     items(state.history, key = { it.id }) { issue ->
-                        OutlinedCard(onClick = { selectedId = issue.id; expanded = false }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedCard(onClick = { selectedId = issue.id }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(DiagnosticsDimensions.recordPadding)) {
                                 Text(stringResource(issue.code.message))
+                                reporter.causeText(issue)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 reporter.settingsSummary(issue)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 Text(timestampFormatter.format(Instant.ofEpochMilli(issue.timestamp)), style = MaterialTheme.typography.bodySmall)
                                 Text(stringResource(R.string.diagnostics_occurrences, issue.occurrences), style = MaterialTheme.typography.bodySmall)
@@ -108,32 +104,14 @@ fun ErrorReportingHost(
         val dismiss = {
             reporter.acknowledge(issue.id)
             selectedId = null
-            expanded = false
         }
-        AlertDialog(
-            onDismissRequest = dismiss,
-            title = { Text(stringResource(R.string.diagnostics_issue)) },
-            text = {
-                Column(Modifier.heightIn(max = DiagnosticsDimensions.detailsMaxHeight).verticalScroll(rememberScrollState())) {
-                    Text(stringResource(issue.code.message))
-                    reporter.settingsSummary(issue)?.let { Text(it, Modifier.padding(top = DiagnosticsDimensions.settingsTopPadding)) }
-                    TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.diagnostics_details)) }
-                    if (expanded) SelectionContainer { Text(reporter.export(issue), style = MaterialTheme.typography.bodySmall) }
-                    if (!showHistory) TextButton(onClick = { dismiss(); onShowHistoryChange(true) }) {
-                        Text(stringResource(R.string.diagnostics_title))
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(
-                        ClipData.newPlainText(resources.getString(R.string.diagnostics_title), reporter.export(issue))
-                    )
-                }) {
-                    Text(stringResource(R.string.diagnostics_copy))
-                }
-            },
-            confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.diagnostics_dismiss)) } }
+        ErrorDialog(
+            issue = issue,
+            reporter = reporter,
+            compatibility = compatibility,
+            onDismiss = dismiss,
+            onShowHistory = if (showHistory) null else { { dismiss(); onShowHistoryChange(true) } },
+            onOpenCompatibility = onOpenCompatibility?.let { open -> { dismiss(); open() } }
         )
     }
 }

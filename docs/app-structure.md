@@ -57,15 +57,15 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Orientation-aware layout geometry and slot layout | `ui/camera/layout/` |
 | Statistics rail and its presentation model | `ui/camera/stats/` |
 | Settings screen and sections | `ui/camera/settings/` |
-| Compatibility screen/ViewModel; diagnostics host | `ui/compatibility/`, `ui/diagnostics/` |
+| Compatibility screen/ViewModel; diagnostics host, history, and error dialog | `ui/compatibility/`, `ui/diagnostics/` |
 | Shared capability, capture, recording, control, zoom, metering, gamma, low-light, and Camera2-mode models; bitrate validation; measurement formatting | `camera/model/` |
 | Camera2 catalog, capabilities, request compiler/overrides, frame metadata, tonemaps, fixed FPS | `camera/camera2/` |
 | CameraX session, control coordination, request backend, use-case configuration, metering, recording | `camera/camerax/` |
 | Private documents, recording destinations/output, preferences | `data/storage/` |
 | Preset schema and persistence | `data/presets/` |
 | Telemetry sampling, aggregation, thermal, models | `data/telemetry/` |
-| Compatibility scanning, persisted reports, and settings filter lookups | `data/compatibility/` |
-| Issue records, formatting, persistence, crash handling | `data/diagnostics/` |
+| Compatibility scanning, persisted reports, settings filter lookups, and suggestions for rejected settings | `data/compatibility/` |
+| Issue records, causes, formatting, persistence, crash handling | `data/diagnostics/` |
 
 ### Grouping conventions
 
@@ -73,7 +73,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
 - Persisted document formats are `<Type>Codec` objects with `encode`/`decode`: `PresetCodec`, `CompatibilityReportCodec`, and `IssueRecordCodec`. Shared JSON extensions live in `data/storage/DocumentJson.kt`.
 - The app's setting defaults are those of `CameraUiState`, including the model defaults it composes (such as `GammaSettings()`). `defaultPreset()` in `PresetStateMapping.kt` builds the Default preset from them, with Save Recording Options on, and the factory hands it to `PresetManager`. Preset types declare no defaults.
 - `PresetCodec` requires only the schema version, id, and name. A missing or invalid value takes the Default preset's value; linked values (a manual toggle and its value) fall back together; unknown keys are ignored. Loading or restoring a preset reports replaced field names as `PRESET_UPGRADED`; listing does not. Saving rewrites the whole document, so never reuse a key with a new meaning: add a new key. Device support is reconciled after loading, not in the codec.
-- Persisted enums that implement `StorageIdentified` are stored by `storageId`. Others, including `GammaMode`, `GammaPreset`, `Camera2Control`, `CompatibilityStatus`, and `IssueCode`, are stored by constant name. Neither form of identifier may change.
+- Persisted enums that implement `StorageIdentified` are stored by `storageId`. Others, including `GammaMode`, `GammaPreset`, `Camera2Control`, `CompatibilityStatus`, `IssueCode`, and `IssueCause`, are stored by constant name. Neither form of identifier may change.
 
 ## Runtime flow
 
@@ -106,8 +106,8 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 
 ## Settings and compatibility policy
 
-- A report belongs to its environment key (phone, Android build, app version, CameraX version, and scan rules version). A saved report from any other environment is outdated and is replaced by a new scan. The scan runs in the background after the first bind attempt, when the compatibility screen opens without a current report, or when the user refreshes. It never blocks entry to the camera.
-- **Filter incompatible settings** (settings, on by default, saved in presets) blocks combinations the report marks unsupported. With it off, or before a report exists, every setting stays selectable and is tried as-is.
+- A report belongs to its environment key (phone, Android build, app version, CameraX version, and scan rules version). A saved report from any other environment is outdated and is replaced by a new scan. So a scan is required on first launch and after an app or Android update. It starts after the first bind attempt, once the camera permission is granted, and `RequiredScanDialog` covers the preview until it ends. The dialog has no buttons and ignores back and outside taps. Recording can't start until the saved report is read or the required scan ends. An interrupted scan saves nothing, so the next launch starts it again. A failed scan is reported and leaves the camera usable without the filter; the next launch retries. A scan also runs when the compatibility screen opens without a current report or the user refreshes; a refresh never covers the camera.
+- **Filter Incompatible Settings** (settings, on by default, saved in presets) blocks combinations the report marks unsupported. With it off, or before a report exists, every setting stays selectable and is tried as-is.
   - Settings form two groups, and a choice never changes the other group. Codec, bit depth, and encoding: the last choice wins and the other two adjust, using only combinations that work with the current resolution, ratio, frame rate, and stabilization; a choice with none is grayed and can't be picked. Resolution, ratio, frame rate, and stabilization: the RES buttons skip values that don't work, and the stabilization switch stays put and shows a Toast.
   - Green and gray (unknown) results work. Yellow works only when the combination has no green frame rate, so the 60 button skips 4K60 on the S24 while the manual FPS slider still reaches it. With manual FPS, a combination works if any scanned frame rate isn't unsupported.
   - From a combination that is already yellow or red, a control prefers one that works, then allows any that is no worse, so the user can always leave it.
@@ -116,12 +116,14 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 - Options the device does not report are grayed, never hidden. With the filter off, a grayed option stays selectable and is tried as-is; with it on, gray always means it can't be picked.
 - Preview frame rate and dynamic range are never rejected in advance or silently replaced.
 - When construction, binding, or recording actually fails, the app reports diagnostics and cleans up. Numeric input checks and the recording/lifecycle concurrency gates remain.
+- An error names its cause (`IssueCause`) only from documented exception types and platform codes, never from message text. `CameraXIssueCauses` translates CameraX's; `DiagnosticFormatting.kt` recognizes general ones such as full storage. Fallback: with no known cause, the error shows the innermost exception's class and redacted message.
+- When CameraX rejects a combination, the error uses the finished compatibility report (`CompatibilitySuggestions.kt`) to list up to three single-setting changes the scan confirmed, and links to the compatibility screen. Unknown results are never suggested. If the report lists the combination as working, the error says so, and suggests Auto preview options when they aren't, because the scan doesn't cover them.
 
 ## Compatibility report
 
 What the compatibility screen reports today. The planned tabs, entries and probes are in [plan/compatibility-report.md](plan/compatibility-report.md). When a pipeline doc adds a device requirement or device check, add its report entry here, or to the plan if the pipeline is planned, in the same change.
 
-- **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `CompatibilityRepository` (the one shared report and its state, one scan at a time, created by `TenBitRecApplication`), `CompatibilityFilter` (lookups for settings), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen` and `CompatibilityViewModel`. `ui/camera/state/CompatibilityRules.kt` applies the filter to the camera settings.
+- **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `CompatibilityRepository` (the one shared report and its state, one scan at a time, created by `TenBitRecApplication`), `CompatibilityFilter` (lookups for settings), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen`, `CompatibilityScanProgress` (shared progress and the required-scan dialog), and `CompatibilityViewModel`. `ui/camera/state/CompatibilityRules.kt` applies the filter to the camera settings.
 - **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key and times; the screen shows neither. Raise `SCAN_RULES_VERSION` in `CompatibilityScanner` when changed scan code could give the same phone different results or table text.
 - **CameraX tab:**
   - A key, then the recording combination grid (aspect ratio, codec, stabilization, resolution, color, frame rate) and the AE boost status:
@@ -137,8 +139,8 @@ What the compatibility screen reports today. The planned tabs, entries and probe
 
   - With Stabilization on, green and yellow cells name what the session requests: P+V (preview and video) or V (video). See [camera-control.md](camera-control.md#settings-policy-camerax-specific).
   - MAX is checked as "any quality binds". CameraX may pick a lower resolution to satisfy the other settings, and the grid doesn't show that.
-  - Tables: Capabilities (stabilization type: optical, digital, both, or none; AE boost), Video codecs, Audio codecs, Environment.
-- **Camera2 tab:** Hardware, Exposure, Ranges, Processing, Dynamic range profiles, Metering, and Preview (dynamic ranges and frame rates, from CameraX queries).
+  - Tables: Capabilities (stabilization type: optical, digital, both, or none; AE Boost), Video Codecs, Audio Codecs, Environment.
+- **Camera2 tab:** Hardware, Exposure, Ranges, Processing, Dynamic Range Profiles, Metering, and Preview (dynamic ranges and frame rates, from CameraX queries).
 
 ## Physical-device acceptance
 

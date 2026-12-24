@@ -200,6 +200,8 @@ internal class CameraViewModel(
         if (isRecordingBusy() || binding.isRebindPending) return
         val state = _uiState.value
         if (!state.isCameraReady || state.isSettingsSheetVisible) return
+        // Until the saved report is read, a required scan may still start, and its popup would cover the stop button.
+        if (compatibility.state.value.let { (it.loading && !it.isRefresh) || it.isRequiredScan }) return
         val videoCapture = cameraManager.videoCapture ?: return
         recordingStartJob = viewModelScope.launch {
             var started = false
@@ -250,10 +252,10 @@ internal class CameraViewModel(
 
     fun finishManualControlInteraction() = manualControls.applyCameraControls()
 
-    /** Runs once, after the first bind attempt so it never delays the preview. A failure here only leaves the filter inactive. */
+    /** Runs once, after the first bind attempt, so a required scan shows its popup over the preview. A failure is reported and leaves the filter inactive. */
     private fun loadCompatibility() {
         if (compatibilityJob != null) return
-        compatibilityJob = viewModelScope.launch { compatibility.load(notifyFailure = false) }
+        compatibilityJob = viewModelScope.launch { compatibility.load() }
     }
 
     // --- State Collection ---

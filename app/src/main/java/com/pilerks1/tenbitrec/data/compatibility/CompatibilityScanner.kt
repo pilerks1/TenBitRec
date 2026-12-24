@@ -86,16 +86,16 @@ class CompatibilityScanner(
             val metadata = CameraCatalog.get(context).camera(cameraId).metadata.getOrThrow()
             val fpsRanges = CameraCapabilitiesReader.readFpsRanges(metadata)
             val camera2 = Camera2ReportCollector(metadata, reporter).collect(cameraId) + CompatibilityTable("Preview", listOf("Field", "Value"), listOf(
-                listOf("Dynamic ranges", preview?.dynamicRanges?.joinToString { it.displayName } ?: S.UNKNOWN.label),
+                listOf("Dynamic Ranges", preview?.dynamicRanges?.joinToString { it.displayName } ?: S.UNKNOWN.label),
                 listOf("Preview FPS", preview?.frameRates?.joinToString { "[${it.lower}, ${it.upper}]" } ?: S.UNKNOWN.label)
             ))
             val cameraX = listOf(
                 CompatibilityTable("Capabilities", listOf("Field", "Value"), listOf(
                     listOf("Stabilization", stabilizationType(stabilization, query("Optical stabilization") { hasOpticalStabilization(metadata) })),
-                    listOf("AE boost", support(boost))
+                    listOf("AE Boost", support(boost))
                 )),
-                CompatibilityTable("Video codecs", listOf("Codec"), listOf(listOf("Auto")) + videoCodecs.map { listOf(it) }),
-                CompatibilityTable("Audio codecs", listOf("Codec"), listOf(listOf("Auto")) + audioCodecs.map { listOf(it) }),
+                CompatibilityTable("Video Codecs", listOf("Codec"), listOf(listOf("Auto")) + videoCodecs.map { listOf(it) }),
+                CompatibilityTable("Audio Codecs", listOf("Codec"), listOf(listOf("Auto")) + audioCodecs.map { listOf(it) }),
                 CompatibilityTable("Environment", listOf("Field", "Value"), listOf(
                     listOf("Device", "${Build.MANUFACTURER} ${Build.MODEL}"),
                     listOf("Android", "${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}"),
@@ -193,16 +193,16 @@ class CompatibilityScanner(
         val digital = support?.let { it.preview || it.video }
         return when {
             digital == null || optical == null -> S.UNKNOWN.label
-            digital && optical -> "Optical and digital"
-            optical -> "Optical only"
-            digital -> "Digital only"
+            digital && optical -> "Optical and Digital"
+            optical -> "Optical Only"
+            digital -> "Digital Only"
             else -> "None"
         }
     }
 
     private companion object {
         /** Raise when changed scan code could give the same phone different results or table text. */
-        const val SCAN_RULES_VERSION = 3
+        const val SCAN_RULES_VERSION = 5
     }
 
     private fun support(value: Boolean?): String = when (value) {

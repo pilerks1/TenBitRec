@@ -33,6 +33,30 @@ enum class IssueCode(
     CRASH(R.string.issue_crash, IssueSeverity.INFO)
 }
 
+/** Why an issue happened, when a documented exception type or platform code says so. Stored by name. */
+enum class IssueCause(@StringRes val message: Int) {
+    SETTINGS_REJECTED(R.string.cause_settings_rejected),
+    CAMERA_IN_USE(R.string.cause_camera_in_use),
+    TOO_MANY_CAMERAS(R.string.cause_too_many_cameras),
+    CAMERA_DISABLED(R.string.cause_camera_disabled),
+    DO_NOT_DISTURB(R.string.cause_do_not_disturb),
+    STREAM_CONFIGURATION(R.string.cause_stream_configuration),
+    CAMERA_FATAL(R.string.cause_camera_fatal),
+    CAMERA_REMOVED(R.string.cause_camera_removed),
+    CAMERA_TEMPORARY(R.string.cause_camera_temporary),
+    STORAGE_FULL(R.string.cause_storage_full),
+    FILE_SIZE_LIMIT(R.string.cause_file_size_limit),
+    CAMERA_STOPPED(R.string.cause_camera_stopped),
+    INVALID_OUTPUT(R.string.cause_invalid_output),
+    ENCODER_FAILED(R.string.cause_encoder_failed),
+    RECORDER_FAILED(R.string.cause_recorder_failed),
+    NO_VIDEO_DATA(R.string.cause_no_video_data),
+    PERMISSION_DENIED(R.string.cause_permission_denied),
+    FILE_MISSING(R.string.cause_file_missing),
+    TIMED_OUT(R.string.cause_timed_out)
+}
+
+/** [summary] is the redacted system error, kept only when no [cause] is known. */
 data class IssueRecord(
     val id: String,
     val code: IssueCode,
@@ -40,7 +64,9 @@ data class IssueRecord(
     val operation: String,
     val details: String,
     val occurrences: Int = 1,
-    val settings: Map<String, String> = emptyMap()
+    val settings: Map<String, String> = emptyMap(),
+    val cause: IssueCause? = null,
+    val summary: String? = null
 )
 
 data class ErrorReportState(
@@ -50,4 +76,5 @@ data class ErrorReportState(
 )
 
 /** The only settings an issue record may store and export. */
-internal val ISSUE_SETTINGS_KEYS = setOf("resolution", "fps", "bitDepth", "encoding", "videoCodec", "stabilization")
+internal val ISSUE_SETTINGS_KEYS = setOf("resolution", "fps", "bitDepth", "encoding", "videoCodec", "stabilization",
+    "aspectRatio", "manualFps", "previewFrameRate", "previewDynamicRange")

@@ -212,7 +212,8 @@ class CameraXRecordingManager(
             if (event.hasError()) {
                 completionError?.let { cleanup -> event.cause?.let { cleanup.addSuppressed(it) } }
                 reporter.report(IssueCode.RECORDING_FAILED, "finalizeRecording", completionError ?: event.cause,
-                    mapOf("platformCode" to event.error.toString(), "recording" to "false"))
+                    mapOf("platformCode" to event.error.toString(), "recording" to "false"),
+                    cause = CameraXIssueCauses.ofFinalize(event.error))
             } else if (completionError != null) {
                 reporter.report(IssueCode.STORAGE_CLEANUP, "finalizeRecording", completionError)
             }

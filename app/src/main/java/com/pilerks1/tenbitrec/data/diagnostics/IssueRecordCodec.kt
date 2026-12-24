@@ -7,6 +7,7 @@ internal object IssueRecordCodec {
         put("id", issue.id); put("code", issue.code.name); put("time", issue.timestamp)
         put("operation", issue.operation); put("details", issue.details); put("count", issue.occurrences)
         put("settings", JSONObject(issue.settings))
+        putOpt("cause", issue.cause?.name); putOpt("summary", issue.summary)
     }
 
     fun decode(json: JSONObject): IssueRecord? {
@@ -16,7 +17,10 @@ internal object IssueRecordCodec {
             json.getString("operation").take(100), json.getString("details"), json.getInt("count").coerceAtLeast(1),
             json.getJSONObject("settings").let { settings ->
                 ISSUE_SETTINGS_KEYS.filter { settings.has(it) }.associateWith { settings.getString(it) }
-            }
+            },
+            // Absent in records saved before causes were recorded.
+            cause = json.optString("cause").let { name -> IssueCause.entries.firstOrNull { it.name == name } },
+            summary = json.optString("summary").ifEmpty { null }
         )
     }
 }

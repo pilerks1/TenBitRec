@@ -6,11 +6,11 @@ import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 enum class CompatibilityStatus(val label: String, val symbol: String) {
     SUPPORTED("Supported", "✓"),
     /** The session binds and only Camera2 lists the frame rate, so CameraX may record at a lower one. */
-    CAMERA2_FPS("Partially supported", "✓"),
+    CAMERA2_FPS("Partially Supported", "✓"),
     UNSUPPORTED("Unsupported", "×"),
     CONDITIONAL("Conditional", "◐"),
     UNKNOWN("Unknown", "?"),
-    NOT_REPORTED("Not reported", "—")
+    NOT_REPORTED("Not Reported", "—")
 }
 
 data class CompatibilityTable(

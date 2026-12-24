@@ -32,6 +32,7 @@ import com.pilerks1.tenbitrec.ui.camera.CameraRoute
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
 import com.pilerks1.tenbitrec.ui.compatibility.CompatibilityScreen
 import com.pilerks1.tenbitrec.ui.compatibility.CompatibilityViewModel
+import com.pilerks1.tenbitrec.ui.compatibility.RequiredScanDialog
 import com.pilerks1.tenbitrec.ui.diagnostics.ErrorReportingHost
 import com.pilerks1.tenbitrec.ui.style.PermissionDimensions
 
@@ -67,15 +68,18 @@ internal fun AppContent(
     Box(Modifier.fillMaxSize()) {
         if (hasCameraPermission) {
             when (currentScreen) {
-                AppScreen.Camera -> CameraRoute(
-                    cameraRuntime = cameraRuntime,
-                    onNavigateToCompatibility = {
-                        currentScreen = AppScreen.Compatibility
-                    },
-                    onShowDiagnostics = { diagnosticsFromSettings = true; openDiagnostics() },
-                    settingsRequest = settingsRequest,
-                    onSettingsRequestHandled = { settingsRequest = null }
-                )
+                AppScreen.Camera -> {
+                    CameraRoute(
+                        cameraRuntime = cameraRuntime,
+                        onNavigateToCompatibility = {
+                            currentScreen = AppScreen.Compatibility
+                        },
+                        onShowDiagnostics = { diagnosticsFromSettings = true; openDiagnostics() },
+                        settingsRequest = settingsRequest,
+                        onSettingsRequestHandled = { settingsRequest = null }
+                    )
+                    RequiredScanDialog(compatibilityViewModel.state)
+                }
                 AppScreen.Compatibility -> CompatibilityRoute(
                     viewModel = compatibilityViewModel,
                     onNavigateBack = { settingsRequest = false; currentScreen = AppScreen.Camera },
@@ -91,7 +95,15 @@ internal fun AppContent(
             reporter = reporter,
             showHistory = showDiagnostics,
             onShowHistoryChange = { if (it) openDiagnostics() else closeDiagnostics(false) },
-            onNavigateUp = { closeDiagnostics(true) }
+            onNavigateUp = { closeDiagnostics(true) },
+            compatibility = compatibilityViewModel.state,
+            onOpenCompatibility = if (!hasCameraPermission || currentScreen == AppScreen.Compatibility) null else {
+                {
+                    showDiagnostics = false
+                    diagnosticsFromSettings = false
+                    currentScreen = AppScreen.Compatibility
+                }
+            }
         )
     }
 }

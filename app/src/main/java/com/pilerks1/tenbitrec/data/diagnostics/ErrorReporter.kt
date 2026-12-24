@@ -44,7 +44,8 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
         operation: String,
         error: Throwable? = null,
         context: Map<String, String> = emptyMap(),
-        notify: Boolean = true
+        notify: Boolean = true,
+        cause: IssueCause? = null
     ) {
         if (error is CancellationException && error !is TimeoutCancellationException) return
         // Reporting must never replace the original operation's result with a reporting failure.
@@ -59,7 +60,7 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
                     val updated = previous.copy(occurrences = previous.occurrences + 1)
                     mutableState.value = current.copy(history = current.history.map { if (it.id == updated.id) updated else it })
                 } else {
-                    val issue = newIssueRecord(contextProvider, code, operation, error, context)
+                    val issue = newIssueRecord(contextProvider, code, operation, error, context, cause)
                     val history = (listOf(issue) + current.history).take(MAX_REPORTS)
                     mutableState.value = current.copy(history = history,
                         pending = (if (notify) current.pending + issue.id else current.pending)
@@ -88,6 +89,8 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
 
     fun export(issue: IssueRecord): String = exportDiagnostic(appContext, issue)
 
+    fun causeText(issue: IssueRecord): String? = diagnosticCause(appContext, issue)
+
     fun settingsSummary(issue: IssueRecord): String? = diagnosticSettingsSummary(appContext, issue)
 
     /** Must only be installed once, at Application startup. No attempt to resume a failed process. */
@@ -96,9 +99,10 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             crashing = true
             try {
-                // Avoid context capture and regex processing on a crashing thread.
+                // Avoid context capture and regex processing on a crashing thread; load() redacts the trace.
                 val record = IssueRecord(UUID.randomUUID().toString(), IssueCode.CRASH,
-                    System.currentTimeMillis(), "uncaughtException", error.javaClass.name + error.stackTrace.take(24).joinToString("\n", prefix = "\n"))
+                    System.currentTimeMillis(), "uncaughtException", error.stackTraceToString(),
+                    summary = error.javaClass.name)
                 synchronized(crashLock) {
                     // A pending history write must not delete this new crash as an old import.
                     removeCrashFile = false
@@ -125,6 +129,7 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
         // A corrupt history must not prevent recovery of a separate crash report.
         val crash = try {
             store.read("crash")?.let { IssueRecordCodec.decode(JSONObject(it)) }
+                ?.let { it.copy(details = redact(it.details)) }
         } catch (_: Exception) {
             markPersistenceUnavailable()
             null

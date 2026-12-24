@@ -27,19 +27,19 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
         val requestKeys = metadata.requestKeys
         val caps = CameraCapabilitiesReader.extractCapabilities(metadata, false)
         val hardware = listOf(
-            listOf("Hardware level", read(C.INFO_SUPPORTED_HARDWARE_LEVEL)?.let(::hardwareLevel).orNotReported()),
+            listOf("Hardware Level", read(C.INFO_SUPPORTED_HARDWARE_LEVEL)?.let(::hardwareLevel).orNotReported()),
             listOf("Camera ID", cameraId),
             listOf("Facing", read(C.LENS_FACING)?.let { when (it) {
                 C.LENS_FACING_BACK -> "Back"; C.LENS_FACING_FRONT -> "Front"; else -> "External"
             } }.orNotReported()),
             listOf("Physical IDs", metadata.physicalCameraIds.sorted().joinToString().ifEmpty { "—" }),
             listOf("Capabilities", modeNames(read(C.REQUEST_AVAILABLE_CAPABILITIES)) { value -> capabilityNames.getOrNull(value) ?: value.toString() }),
-            listOf("Sensor size", read(C.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width} × ${it.height} mm" }.orNotReported()),
-            listOf("Pixel dimensions", read(C.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { "${it.width} × ${it.height}" }.orNotReported()),
-            listOf("Active array", read(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { "${it.width()} × ${it.height()} · ${it.left}, ${it.top}" }.orNotReported()),
-            listOf("Focal lengths", read(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "$it mm" }.orNotReported()),
+            listOf("Sensor Size", read(C.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width} × ${it.height} mm" }.orNotReported()),
+            listOf("Pixel Dimensions", read(C.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { "${it.width} × ${it.height}" }.orNotReported()),
+            listOf("Active Array", read(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { "${it.width()} × ${it.height()} · ${it.left}, ${it.top}" }.orNotReported()),
+            listOf("Focal Lengths", read(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "$it mm" }.orNotReported()),
             listOf("Apertures", read(C.LENS_INFO_AVAILABLE_APERTURES)?.joinToString { "f/$it" }.orNotReported()),
-            listOf("Optical stabilization", modeNames(read(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)) { if (it == 0) "Off" else if (it == 1) "On" else it.toString() })
+            listOf("Optical Stabilization", modeNames(read(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)) { if (it == 0) "Off" else if (it == 1) "On" else it.toString() })
         )
         val aeModes = read(C.CONTROL_AE_AVAILABLE_MODES)
         val manualKeys = CaptureRequest.SENSOR_SENSITIVITY in requestKeys &&
@@ -52,9 +52,9 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
         val exposure = buildList {
             if (aeModes?.contains(M.CONTROL_AE_MODE_ON) == true) add(listOf("Auto", "Auto", "Auto"))
             if (fullManual) add(listOf("Manual", "Manual", "Manual"))
-            if (isoPriority) add(listOf("ISO priority", "Manual", "Auto"))
-            if (shutterPriority) add(listOf("Shutter priority", "Auto", "Manual"))
-            if (read(C.CONTROL_AE_LOCK_AVAILABLE) == true) add(listOf("AE lock", "Locked", "Locked"))
+            if (isoPriority) add(listOf("ISO Priority", "Manual", "Auto"))
+            if (shutterPriority) add(listOf("Shutter Priority", "Auto", "Manual"))
+            if (read(C.CONTROL_AE_LOCK_AVAILABLE) == true) add(listOf("AE Lock", "Locked", "Locked"))
         }
         val focus = read(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
         val evRange = read(C.CONTROL_AE_COMPENSATION_RANGE)
@@ -66,27 +66,27 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
             listOf("Zoom", range(caps.zoomRatioRange, "x")),
             listOf("ISO", range(caps.isoRange)),
             listOf("Shutter", shutter(caps.ssRangeNanos)),
-            listOf("Post-RAW boost", range(caps.postRawSensitivityBoostRange, "%")),
+            listOf("Post-RAW Boost", range(caps.postRawSensitivityBoostRange, "%")),
             listOf("EV", ev),
             listOf("Focus", focus?.let { "0…$it D" +
                 (if (it > 0f) " · ∞…${decimal(1.0 / it)} m" else "") }.orNotReported()),
-            listOf("Manual FPS for auto exposure", caps.fpsRanges.joinToString { "[${it.lower}, ${it.upper}]" }.ifEmpty { S.NOT_REPORTED.label }),
-            listOf("Frame duration", caps.maxFrameDurationNanos?.let(::formatShutterNanos).orNotReported()),
+            listOf("Manual FPS\nfor Auto Exposure", caps.fpsRanges.joinToString { "[${it.lower}, ${it.upper}]" }.ifEmpty { S.NOT_REPORTED.label }),
+            listOf("Frame Duration", caps.maxFrameDurationNanos?.let(::formatShutterNanos).orNotReported()),
             listOf("CCT", range(caps.cctTemperatureRange, "K"))
         )
         val processing = Camera2Control.entries.map { control ->
             listOf(control.title, modeNames(read(control.availableModesKey), control::modeName))
         }.toMutableList()
-        processing += listOf("White balance", modeNames(read(C.CONTROL_AWB_AVAILABLE_MODES)) { listOf("Off", "Auto", "Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy daylight", "Twilight", "Shade").getOrNull(it) ?: it.toString() })
+        processing += listOf("White Balance", modeNames(read(C.CONTROL_AWB_AVAILABLE_MODES)) { listOf("Off", "Auto", "Incandescent", "Fluorescent", "Warm Fluorescent", "Daylight", "Cloudy Daylight", "Twilight", "Shade").getOrNull(it) ?: it.toString() })
         processing += listOf("Tonemapping", modeNames(read(C.TONEMAP_AVAILABLE_TONE_MAP_MODES)) { value -> GammaMode.entries.firstOrNull { it.camera2Value == value }?.displayName ?: value.toString() })
-        processing += listOf("Tonemap curve points", caps.maxTonemapCurvePoints?.toString().orNotReported())
+        processing += listOf("Tonemap Curve Points", caps.maxTonemapCurvePoints?.toString().orNotReported())
         return listOf(
             CompatibilityTable("Hardware", listOf("Field", "Value"), hardware),
             CompatibilityTable("Exposure", listOf("Mode", "ISO", "Shutter"), exposure),
-            CompatibilityTable("Ranges", listOf("Control", "Reported range"), ranges),
-            CompatibilityTable("Processing", listOf("Setting", "Reported modes"), processing),
-            CompatibilityTable("Dynamic range profiles", listOf("Profile"), dynamicRangeProfiles()),
-            CompatibilityTable("Metering", listOf("Region", "Max regions"), listOf(
+            CompatibilityTable("Ranges", listOf("Control", "Reported Range"), ranges),
+            CompatibilityTable("Processing", listOf("Setting", "Reported Modes"), processing),
+            CompatibilityTable("Dynamic Range Profiles", listOf("Profile"), dynamicRangeProfiles()),
+            CompatibilityTable("Metering", listOf("Region", "Max Regions"), listOf(
                 listOf("AF", read(C.CONTROL_MAX_REGIONS_AF)?.toString().orNotReported()),
                 listOf("AE", read(C.CONTROL_MAX_REGIONS_AE)?.toString().orNotReported()),
                 listOf("AWB", read(C.CONTROL_MAX_REGIONS_AWB)?.toString().orNotReported())
@@ -108,24 +108,24 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
         DynamicRangeProfiles.HLG10 -> "HLG10"
         DynamicRangeProfiles.HDR10 -> "HDR10"
         DynamicRangeProfiles.HDR10_PLUS -> "HDR10+"
-        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF -> "DV 10-bit ref"
-        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_PO -> "DV 10-bit ref PO"
+        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF -> "DV 10-bit Ref"
+        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_PO -> "DV 10-bit Ref PO"
         DynamicRangeProfiles.DOLBY_VISION_10B_HDR_OEM -> "DV 10-bit OEM"
         DynamicRangeProfiles.DOLBY_VISION_10B_HDR_OEM_PO -> "DV 10-bit OEM PO"
-        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF -> "DV 8-bit ref"
-        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_PO -> "DV 8-bit ref PO"
+        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF -> "DV 8-bit Ref"
+        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_PO -> "DV 8-bit Ref PO"
         DynamicRangeProfiles.DOLBY_VISION_8B_HDR_OEM -> "DV 8-bit OEM"
         DynamicRangeProfiles.DOLBY_VISION_8B_HDR_OEM_PO -> "DV 8-bit OEM PO"
         DynamicRangeProfiles.STANDARD_SMPTE_2094_50 -> "Standard · 2094-50"
         DynamicRangeProfiles.HLG10_SMPTE_2094_50 -> "HLG10 · 2094-50"
         DynamicRangeProfiles.HDR10_SMPTE_2094_50 -> "HDR10 · 2094-50"
         DynamicRangeProfiles.HDR10_PLUS_SMPTE_2094_50 -> "HDR10+ · 2094-50"
-        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_SMPTE_2094_50 -> "DV 10-bit ref · 2094-50"
-        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_PO_SMPTE_2094_50 -> "DV 10-bit ref PO · 2094-50"
+        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_SMPTE_2094_50 -> "DV 10-bit Ref · 2094-50"
+        DynamicRangeProfiles.DOLBY_VISION_10B_HDR_REF_PO_SMPTE_2094_50 -> "DV 10-bit Ref PO · 2094-50"
         DynamicRangeProfiles.DOLBY_VISION_10B_HDR_OEM_SMPTE_2094_50 -> "DV 10-bit OEM · 2094-50"
         DynamicRangeProfiles.DOLBY_VISION_10B_HDR_OEM_PO_SMPTE_2094_50 -> "DV 10-bit OEM PO · 2094-50"
-        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_SMPTE_2094_50 -> "DV 8-bit ref · 2094-50"
-        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_PO_SMPTE_2094_50 -> "DV 8-bit ref PO · 2094-50"
+        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_SMPTE_2094_50 -> "DV 8-bit Ref · 2094-50"
+        DynamicRangeProfiles.DOLBY_VISION_8B_HDR_REF_PO_SMPTE_2094_50 -> "DV 8-bit Ref PO · 2094-50"
         DynamicRangeProfiles.DOLBY_VISION_8B_HDR_OEM_SMPTE_2094_50 -> "DV 8-bit OEM · 2094-50"
         DynamicRangeProfiles.DOLBY_VISION_8B_HDR_OEM_PO_SMPTE_2094_50 -> "DV 8-bit OEM PO · 2094-50"
         else -> profile.toString()
@@ -151,4 +151,4 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
     private fun String?.orNotReported(): String = this ?: S.NOT_REPORTED.label
 }
 
-private val capabilityNames = listOf("Backward compatible", "Manual sensor", "Manual post processing", "RAW", "Private reprocessing", "Read sensor settings", "Burst capture", "YUV reprocessing", "Depth output", "Constrained high speed video", "Motion tracking", "Logical multi camera", "Monochrome", "Secure image data", "System camera", "Offline processing", "Ultra high resolution sensor", "Remosaic reprocessing", "Dynamic range ten bit", "Stream use case", "Color space profiles")
+private val capabilityNames = listOf("Backward Compatible", "Manual Sensor", "Manual Post Processing", "RAW", "Private Reprocessing", "Read Sensor Settings", "Burst Capture", "YUV Reprocessing", "Depth Output", "Constrained High Speed Video", "Motion Tracking", "Logical Multi Camera", "Monochrome", "Secure Image Data", "System Camera", "Offline Processing", "Ultra High Resolution Sensor", "Remosaic Reprocessing", "Dynamic Range Ten Bit", "Stream Use Case", "Color Space Profiles")

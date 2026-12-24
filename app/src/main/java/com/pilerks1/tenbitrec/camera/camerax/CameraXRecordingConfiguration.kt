@@ -75,7 +75,11 @@ object CameraXRecordingConfiguration {
         "encoding" to config.encoding.displayName,
         "bitDepth" to config.bitDepth.toString(),
         "videoCodec" to (config.videoCodec ?: "Auto"),
-        "stabilization" to config.isStabilizationEnabled.toString()
+        "stabilization" to config.isStabilizationEnabled.toString(),
+        "aspectRatio" to config.aspectRatio.storageId,
+        "manualFps" to config.isManualFps.toString(),
+        "previewFrameRate" to (config.previewSettings.frameRate?.let { formatFpsRange(it.lower, it.upper) } ?: "Auto"),
+        "previewDynamicRange" to (config.previewSettings.dynamicRange?.storageId ?: "Auto")
     )
 
     /**

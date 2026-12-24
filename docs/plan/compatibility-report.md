@@ -102,7 +102,7 @@ One row per physical camera behind the logical camera.
 | Main lens | `RawCameraSelector` | Static | RAW-mode binding |
 | Sync type | `LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE` | Static | Lens switching behavior |
 
-### Exposure, Ranges, Processing, Dynamic range profiles, Metering (existing)
+### Exposure, Ranges, Processing, Dynamic Range Profiles, Metering (existing)
 
 Unchanged. They feed both modes through the shared request compiler.
 

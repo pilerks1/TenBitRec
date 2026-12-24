@@ -14,9 +14,13 @@ data class CompatibilityState(
     val loading: Boolean = true,
     val scanning: Boolean = false,
     val report: CompatibilityReport? = null,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val isRefresh: Boolean = false
 ) {
     val ready: Boolean get() = !loading && !scanning && !failed && report?.completedAt != null
+
+    /** A scan this phone, Android build, or app version needs before the camera is used; a user's refresh isn't one. */
+    val isRequiredScan: Boolean get() = scanning && !isRefresh
 }
 
 /**
@@ -32,15 +36,16 @@ class CompatibilityRepository(
     val state = _state.asStateFlow()
 
     /** Loads the saved report, scanning when it is missing or outdated, or when [refresh] is set. */
-    suspend fun load(refresh: Boolean = false, notifyFailure: Boolean = true) = mutex.withLock {
+    suspend fun load(refresh: Boolean = false) = mutex.withLock {
         if (!refresh && _state.value.ready) return@withLock
-        _state.value = CompatibilityState()
+        _state.value = CompatibilityState(isRefresh = refresh)
         try {
             val saved = if (refresh) null else withContext(Dispatchers.Default) { scanner.read() }
                 ?.takeIf { it.completedAt != null && it.environment == scanner.environment }
             val report = saved ?: run {
-                _state.value = CompatibilityState(loading = false, scanning = true)
-                scanner.scan { _state.value = CompatibilityState(loading = false, scanning = true, report = it) }
+                val scanning = CompatibilityState(loading = false, scanning = true, isRefresh = refresh)
+                _state.value = scanning
+                scanner.scan { _state.value = scanning.copy(report = it) }
             }
             _state.value = CompatibilityState(loading = false, report = report)
         } catch (error: Exception) {
@@ -48,7 +53,7 @@ class CompatibilityRepository(
                 _state.value = CompatibilityState()
                 throw error
             }
-            reporter.report(IssueCode.COMPATIBILITY_SCAN, "compatibilityScan", error, notify = notifyFailure)
+            reporter.report(IssueCode.COMPATIBILITY_SCAN, "compatibilityScan", error)
             _state.value = CompatibilityState(loading = false, failed = true)
         }
     }

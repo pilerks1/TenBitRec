@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,8 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
@@ -96,13 +92,7 @@ fun CompatibilityScreen(
                 }
                 state.loading || state.scanning -> Column(Modifier.fillMaxSize().padding(CompatibilityDimensions.loadingPadding),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    val report = state.report
-                    Text(stringResource(if (report == null) R.string.ui_capabilities else R.string.ui_combinations))
-                    Spacer(Modifier.height(CompatibilityDimensions.loadingGap))
-                    if (report == null) CircularProgressIndicator() else {
-                        LinearProgressIndicator(progress = { report.combinations.size.toFloat() / report.total }, modifier = Modifier.fillMaxWidth())
-                        Text("${report.combinations.size} / ${report.total}", Modifier.padding(top = CompatibilityDimensions.progressTopPadding))
-                    }
+                    CompatibilityScanProgress(state.report)
                 }
                 state.report != null -> {
                     val report = state.report
@@ -113,7 +103,7 @@ fun CompatibilityScreen(
                     if (tab == 0) CameraXReport(report) else LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.sectionGap)
-                    ) { items(report.camera2) { ReportTable(it) } }
+                    ) { items(report.camera2) { ReportTable(it, fillWidth = it.columns.size == 2) } }
                 }
             }
         }
@@ -145,13 +135,13 @@ private fun CameraXReport(report: CompatibilityReport) {
         }
         item {
             Row(Modifier.horizontalScroll(scroll).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                headers.forEachIndexed { column, label -> Cell(label, widths[column]) }
+                headers.forEachIndexed { column, label -> Cell(label, Modifier.width(widths[column])) }
             }
         }
         items(Resolution.entries, key = { it.storageId }) { resolution ->
             TableSection(resolution.qualityName, scroll) {
                 report.colors.forEach { color -> Row(Modifier.height(IntrinsicSize.Min)) {
-                    Cell(color.label, widths[0])
+                    Cell(color.label, Modifier.width(widths[0]))
                     for ((column, fps) in scanFps.withIndex()) {
                         val key = CompatibilityConfiguration(ratio, codec, stabilization, resolution.storageId,
                             color.encoding, color.depth, fps)
@@ -170,7 +160,7 @@ private fun CameraXReport(report: CompatibilityReport) {
                             StabilizationMode.VIDEO -> " · " + stringResource(R.string.ui_key_stabilization_video)
                             StabilizationMode.OFF, null -> ""
                         }
-                        Box(Modifier.semantics { contentDescription = "$fps FPS · ${status.label}$modeDescription" }.cell(widths[column + 1], MaterialTheme.colorScheme.outlineVariant),
+                        Box(Modifier.semantics { contentDescription = "$fps FPS · ${status.label}$modeDescription" }.width(widths[column + 1]).cell(MaterialTheme.colorScheme.outlineVariant),
                             contentAlignment = Alignment.Center) {
                             Text(if (modeLabel == null) status.symbol else "${status.symbol} $modeLabel", color = statusColor(status), softWrap = false,
                                 style = if (modeLabel == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall)
@@ -217,37 +207,40 @@ private const val VIDEO_LABEL = "V"
 private fun <T> Choice(label: String, value: T, choices: List<Pair<T, String>>, onSelect: (T) -> Unit) =
     ChoiceRow(label, choices.firstOrNull { it.first == value }?.second ?: "Auto", choices, onSelect)
 
+/** With [fillWidth], the last column ends at the screen padding and wraps its text instead of scrolling. */
 @Composable
-private fun ReportTable(table: CompatibilityTable) {
+private fun ReportTable(table: CompatibilityTable, fillWidth: Boolean = false) {
     val widths = columnWidths(table.columns, table.rows)
-    TableSection(table.title, rememberScrollState()) {
-        Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).height(IntrinsicSize.Min)) {
-            table.columns.forEachIndexed { index, column -> Cell(column, widths[index]) }
+    @Composable
+    fun TableRow(values: List<String>, modifier: Modifier = Modifier) = Row(modifier.height(IntrinsicSize.Min)) {
+        values.forEachIndexed { index, value ->
+            Cell(value, if (fillWidth && index == values.lastIndex) Modifier.weight(1f) else Modifier.width(widths[index]))
         }
-        table.rows.forEach { row -> Row(Modifier.height(IntrinsicSize.Min)) {
-            row.forEachIndexed { index, value -> Cell(value, widths[index]) }
-        } }
+    }
+    TableSection(table.title, if (fillWidth) null else rememberScrollState()) {
+        TableRow(table.columns, Modifier.background(MaterialTheme.colorScheme.surfaceVariant))
+        table.rows.forEach { TableRow(it) }
     }
 }
 
 @Composable
-private fun TableSection(title: String, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
+private fun TableSection(title: String, scroll: ScrollState?, content: @Composable ColumnScope.() -> Unit) {
     Column {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = CompatibilityDimensions.tableTitleVerticalPadding))
-        Column(Modifier.horizontalScroll(scroll), content = content)
+        Column(if (scroll == null) Modifier else Modifier.horizontalScroll(scroll), content = content)
     }
 }
 
 @Composable
-private fun Cell(value: String, width: Dp) {
+private fun Cell(value: String, modifier: Modifier) {
     val status = statusByLabel[value]
-    Box(Modifier.cell(width, MaterialTheme.colorScheme.outlineVariant)) {
+    Box(modifier.cell(MaterialTheme.colorScheme.outlineVariant)) {
         Text(cellText(value),
             color = status?.let { statusColor(it) } ?: Color.Unspecified, style = MaterialTheme.typography.bodySmall)
     }
 }
 
-private fun Modifier.cell(cellWidth: Dp, borderColor: Color): Modifier = width(cellWidth).fillMaxHeight()
+private fun Modifier.cell(borderColor: Color): Modifier = fillMaxHeight()
     .heightIn(min = CompatibilityDimensions.cellMinHeight).border(CompatibilityDimensions.cellBorderWidth, borderColor)
     .padding(CompatibilityDimensions.cellPadding)
 

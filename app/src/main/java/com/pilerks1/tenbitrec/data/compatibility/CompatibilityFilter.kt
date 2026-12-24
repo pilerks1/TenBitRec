@@ -33,6 +33,14 @@ class CompatibilityFilter(report: CompatibilityReport) {
         }
     }
 
+    /** Whether the scan confirmed that [capture] works; unlike [rank], unknown results don't count. */
+    fun isConfirmed(capture: CaptureConfiguration): Boolean {
+        val results = if (capture.isManualFps) CompatibilityConfiguration.SCAN_FPS.map { status(capture.copy(fps = it)) }
+            else listOf(status(capture))
+        return rank(capture) == Rank.WORKS &&
+            results.any { it == CompatibilityStatus.SUPPORTED || it == CompatibilityStatus.CAMERA2_FPS }
+    }
+
     /** A change may never make the result worse, which still lets the user leave a combination that fails. */
     fun isAllowed(current: CaptureConfiguration, candidate: CaptureConfiguration): Boolean =
         rank(candidate) >= rank(current)
