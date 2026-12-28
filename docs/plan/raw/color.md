@@ -1,48 +1,60 @@
 # RAW Mode: Color
 
-Status: planned, not implemented, and mostly not yet specified. Nothing in this doc exists in code yet.
+Status: planned, not implemented. Nothing in this doc exists in code yet.
 
-The color science of the RAW develop, the same for photos and video: how sensor values become the encoded output image. Implementation of each step (passes, precision) is in [engine.md](engine.md).
+The color architecture for RAW photos and video: how sensor values flow from mosaic to encoded `R′G′B′`, what stays fixed from Day 1, and what is minimal on Day 1 versus deferred. The exact shader math will live in a separate math plan written next. Every chosen algorithm (both Day 1 and deferred/long-term) is recorded in [color-long-term.md](color-long-term.md). Stage `6.1` (Y′CbCr, range, chroma siting, tags) is in [color-output.md](color-output.md).
 
-## Decided so far
+## Direction
 
-### Curves
+- **Day 1 goal:** the smallest photo-only pipeline that produces a valid image **and** becomes the permanent highest-performance, lowest-quality baseline path — inside the real domain/pass architecture so future algorithms slot in without changing the frame loop, contract, or scheduler.
+- **Industry specs:** follow DNG, BT.709, BT.2020, BT.2100, BT.2408, ST 2084, Apple Log, and later ACES / AgX. Clean-room implementations only (no GPL code).
+- **Shared look:** photos and video run the same pass functions and curve math. Preview stays ISP-rendered ([preview.md](preview.md)).
+- **Output primaries:** **BT.709** (D65) for BT.709 (SDR); **BT.2020** (D65) for HLG, PQ, and Apple Log. Monochrome / non-Bayer sensors are excluded in the first version.
+- **Curves:** RAW mode uses only curve-based `GammaSettings` (`BT.709`, `HLG`, `PQ`, `Apple Log`; no `AUTO`/`FAST`/`HIGH_QUALITY`). **M1 (desktop slice) implements BT.709 only**; HLG, PQ, and Apple Log follow immediately after (10-bit+ only for HDR/Log; 8-bit is SDR only). Curves are evaluated analytically in `fp32` in Slang (no LUT), with matching C++ math for CameraX `TonemapCurve` points ([../existing-code.md](../existing-code.md#tone-curves-move-to-c)).
 
-- RAW photos and video use the same `GammaSettings` curves as the CameraX video mode: BT.709, HLG, PQ (the BT.2100 reference OOTF, with its peak limit, BT.2390 EETF or hard clip), and Apple Log, with the AE grey point anchoring 18% grey. The math is shared C++ (see [../existing-code.md](../existing-code.md#tone-curves-move-to-c)).
-- The curve's input domain is scene-linear with 1.0 at sensor clip, the same as the ISP's tonemap input in the CameraX video mode. The develop must feed the curve that domain.
-- The preview does not use these curves; it is the ISP's own rendering (see [preview.md](preview.md)).
+## Pipeline stages (Day 1 vs. later)
 
-### Exposure normalization and clipping (first version)
+Stage numbers follow **color domain (`Domain.Step`)**. Every stage sits behind the pass interface in [passes.md](passes.md).
 
-The curve's input must mean the same thing in RAW mode as in the CameraX video mode, or RAW photos and video come out brighter or darker than the preview and CameraX video at the same settings. These steps decide that, in this order, before the color matrix:
+| Stage | Purpose | Domain / range | Day 1 (M1 photo baseline) | Later upgrades ([color-long-term.md](color-long-term.md)) |
+| --- | --- | --- | --- | --- |
+| `0.1` | Capture + exposure | `0` Packed CFA int | ISP AE or manual | App AE |
+| `1.1` | Unpack & normalize | `1` Signed CFA mosaic `[<0..1]` | Dynamic (else static) BL/WL per CFA channel; keep `< 0` | `RAW14`, optical-black FPN check |
+| `1.2` | Hot/dead pixels | `1` Signed CFA mosaic | **Pass-through (none)** | Mapped defects + noise-gated outliers + star/glint guard |
+| `1.3` | Saturation mask | `1` Mosaic + auxiliary mask | **Simple clip flag** in auxiliary buffer slot | Calibrated `smoothstep` ramp + `C_c(x, y) = L_c · g_c` |
+| `1.4` | Raw denoise *(pre-LSC/WB)* | `1` Signed CFA mosaic | **Pass-through (none)** | Bilateral → guided → EAW → Hybrid BM3D+EAW; [temporal](temporal-denoise.md) |
+| `1.5` | Lens shading (LSC) | `1` Signed CFA mosaic `(-∞, +∞)` | **Bilinear** map (`1.0` when absent) | — (permanent) |
+| `1.6` | White balance | `1` Signed CFA mosaic `(-∞, +∞)` | One `CameraNeutral` `N` (`R`, `G_even`, `G_odd`, `B`) | App WB |
+| `1.7` | Green equilibration | `1` Signed CFA mosaic `(-∞, +∞)` | **Pass-through (none)** | `SENSOR_GREEN_SPLIT` symmetric local blend |
+| `1.8` | Highlight handling | `1` Signed CFA mosaic `(-∞, +∞)` | **Neutral clamp** (no diffusion / no magenta) | Quad-proxy opposed-chroma (diffusion / local video) → Guided Laplacians |
+| `2.1` | Demosaic | `2` Signed camera linear RGB | **Malvar–He–Cutler (MHC)** | RCD, VNG4+RCD hybrid, ML |
+| `2.2` | False-color suppression | `2` Signed camera linear RGB | **Pass-through (none)** | Selective `R−G`/`B−G` median; wide chroma denoise |
+| `3.1` | DNG CST + `s_exp` | `3` Signed working linear RGB | Adobe DNG dual-illuminant → output primaries, `s_exp` folded in | Wide working space (`BT.2020` / `ACEScg`), DCP `HueSatMap` |
+| `4.1` | Gamut / DRT | `4` Display linear | **Negative pull-in + hard clip at `1.0`** (BT.709) | BT.2390 SDR shoulder, identity HLG/PQ/Log, AgX, ACES, RGC/OkLCh |
+| `5.1` | Encoding curve | `5` Encoded `R′G′B′` `[0..1]` | **BT.709 OETF only** (analytic `fp32`, pure encode + clamp) | HLG, PQ (+ BT.2390 / hard clip), Apple Log; DRT inverse EOTF |
+| `6.1` | Quantize & Y′CbCr | `6` `Y′CbCr` 4:2:0 | *M5+* ([color-output.md](color-output.md)) | TPDF dither, luma-guided 4:2:0 |
 
-1. **Black and white levels:** subtract the black level and divide by (white level − black level), per CFA channel, using the dynamic levels from the capture result. 1.0 is now sensor clip for every channel.
-2. **White balance gains**, normalized so the green gain is 1.0 and red and blue are usually above it. After this, a channel's own clip point is its gain, so red and blue clip above 1.0 while green clips at 1.0.
-3. **Clip handling:** every channel is clamped at the white point: the lower of 1.0 (the curve domain's white) and the lowest per-channel clip point after step 2. With both gains at or above 1.0 that is simply 1.0; it is lower only when a gain is below 1.0. A pixel where any channel reached its clip then becomes neutral white instead of magenta or pink. This gives up the highlight detail above that point (the price of not reconstructing it). Highlight reconstruction, which recovers detail from the channels that didn't clip and desaturates toward white, replaces this clamp later.
+## Core invariants (do not break as passes grow)
 
-**Post-RAW sensitivity boost is not applied.** `CONTROL_POST_RAW_SENSITIVITY_BOOST` is digital gain the camera's ISP adds after RAW readout (100 = none, 200 = +1 stop). The RAW never contains it, and the engine replaces the ISP, so the photo develops at the sensor's own exposure: `SENSOR_SENSITIVITY` and the exposure time. The post-RAW boost control doesn't appear in RAW mode and RAW-mode requests don't send the key ([design.md](design.md#settings-policy-raw-mode-exceptions)). Where the camera still boosts on its own (in auto exposure, often at high ISO and in low light), the preview and CameraX video are brighter than RAW photos and video by that amount; this deviation is accepted. The result's boost is still recorded in the frame descriptor for reference, and the photo's EXIF ISO is `SENSOR_SENSITIVITY`, the gain the RAW actually received.
+1. **Signed floating point through `4.1`:** never unconditionally clamp `< 0` or `> 1.0` in `1.1`–`3.1`. Early clamping biases shadow noise upward (green/purple cast) and breaks LSC corners, WB gains, matrix conversion, and MHC overshoot.
+2. **Auxiliary `1.3` mask slot:** carry the saturation buffer forward across dispatch boundaries; never recompute it from a denoised, shaded, or reconstructed mosaic.
+3. **One authoritative `CameraNeutral` `N`:** derive `1.6` mosaic gains and `3.1` WB compensation (`G_wb = diag(1/N.r, 1, 1/N.b)`) from the same `N`, enforcing the neutrality invariant (unclipped neutral input `N` exits `3.1` with equal `R, G, B` scaled by `s_exp`). Never silently fall back to unity `(1, 1, 1)` on missing WB (retain last valid in video; fail/preserve RAW for photo).
+4. **Exposure scale folded into `3.1`:** separate *measured sensor grey*, *assumed `GammaSettings.aeGreyPoint`*, and each curve's fixed grey reference (`0.18` BT.709/Apple Log, `0.04769326` HLG, `PqReferenceOotf.SCENE_GREY` PQ). Multiply `s_exp = curveGreyReference / assumedSensorGrey` into the CPU `CameraToOutput` matrix so `4.1` sees exposure-scaled linear values and `5.1` purely encodes.
+5. **Pre-LSC noise model:** future `1.4` denoise runs *before* `1.5` LSC and `1.6` WB, where `SENSOR_NOISE_PROFILE` (`S`, `O`) stays nominally constant across the sensor (verify center vs. corner uniformity when `SENSOR_INFO_LENS_SHADING_APPLIED` is `true`).
+6. **Channel-order rule:** `SENSOR_BLACK_LEVEL_PATTERN`, `SENSOR_DYNAMIC_BLACK_LEVEL`, and `SENSOR_NOISE_PROFILE` use **CFA order**; `COLOR_CORRECTION_GAINS` and `STATISTICS_LENS_SHADING_CORRECTION_MAP` use **row-parity `[R, G_even, G_odd, B]`** (not `[R, Gr, Gb, B]`, which swaps greens on `GBRG` and `BGGR`). Always apply `STATISTICS_LENS_SHADING_CORRECTION_MAP` even when `SENSOR_INFO_LENS_SHADING_APPLIED` is `true` (Android stores remaining gains).
+7. **Post-RAW sensitivity boost is never applied:** `CONTROL_POST_RAW_SENSITIVITY_BOOST` is ISP digital gain not present in RAW. RAW mode hides the control, omits the key from requests, records it only for reference, and writes `SENSOR_SENSITIVITY` to EXIF. ISP AE brightness mismatches across curves are accepted for early milestones.
+8. **Skip `COLOR_CORRECTION_TRANSFORM`:** use the Adobe DNG dual-illuminant model in `3.1` (works for both phone and desktop DNGs, and targets BT.2020 cleanly).
+9. **Bad-metadata guards (CPU, when packing `FrameDescriptor`):** validate dynamic black levels (`finite`, `0 <= black < white * 0.5`, else static; fail cleanly if `white - black < 1.0`). When `1.4` is enabled later, validate `SENSOR_NOISE_PROFILE` (`S > 0`, finite; clamp `O < 0` to `0`, else bypass `1.4`).
+10. **Pack all RAW metadata early:** capture and pack all Camera2 RAW constants once the Camera2 session exists (M4), even when a consuming pass arrives later.
 
-The curve then sees scene-linear values where 1.0 is white, matching the ISP's tonemap input in the CameraX video mode as closely as the first version can, and the AE grey point keeps anchoring 18% grey in that domain.
+## Performance note
 
-Checked by hand: at the same manual ISO, shutter and WB, a RAW photo, a RAW video frame and a CameraX video frame of a grey card and a bright highlight match in brightness, and clipped highlights are white, not magenta. Runs are with a reported boost of 100; at a higher boost the preview is expected to be brighter than the photo by the boost.
+At `4080 × 3060`, RAW mode processes `~375 MP/s` (30 fps) and `~749 MP/s` (60 fps). The Day-1 baseline stages (`1.1`, `1.3`, `1.5`, `1.6`, `1.8` neutral clamp, `2.1` MHC, `3.1`, `4.1` hard clip, `5.1` BT.709, `6.1`) are well-suited to mobile GPUs and fuse cleanly for video ([passes.md](passes.md#kernels)).
 
-### Output color description
+## Next doc & open questions
 
-The engine converts the finished R'G'B' to Y'CbCr itself and declares the result's primaries, transfer (the curve's encoding), matrix and range. The encoder writes these as the HEIC's `colr` (nclx) tags, so the color description is the engine's responsibility and the tags are the encoder's.
-
-Photos always use the engine's conversion. Only video's RGB encoder tiers ([encoding.md](encoding.md#encoder-input-tiers)) leave the conversion to the encoder, from the declared dataspace; the compatibility probe's round trip checks that the encoder honors it.
-
-### How 10-bit and HDR photos work
-
-A 10-bit image tagged SDR looks the same as an 8-bit one, with finer steps (less banding). What makes an image display as HDR is its transfer function and primaries in the `colr` box: HLG or PQ with BT.2020 tell the viewer to show values brighter than SDR white. Whether a given gallery app shows an HLG/PQ HEIC as HDR varies by app and Android version, so check it on device. Gain maps (an SDR image plus a map that brightens it on HDR screens) are a future feature.
-
-## To be specified
-
-- Lens shading application, and what to do when the RAW is already shading-corrected.
-- White balance: as-shot neutral versus the user's CCT/tint, and how manual WB maps to sensor gains.
-- Camera-to-output color: color matrices versus forward matrices, interpolation between the two reference illuminants, and the working space.
-- Highlight reconstruction above the clamp (replacing the first version's clamp to white).
-- Gamut mapping into the output primaries (BT.709 or BT.2020).
-- Y'CbCr conversion: matrix per output (BT.709 or BT.2020 non-constant-luminance), range (limited or full), chroma downsampling filter and siting.
-- Tags for curves with no standard transfer (Apple Log).
-- Noise-profile use in denoise (once denoise exists).
+- **Next doc (to write):** the math plan covering exact formulas and shader code for the Day-1 stages above.
+- **Open items:**
+  - Whether to warn in UI when extreme `aeGreyPoint` sacrifices highlight headroom.
+  - S24 grey-card measurement (informs a future single-measured-grey Auto default).
+  - S24 comparison of `SENSOR_NEUTRAL_COLOR_POINT` vs. `COLOR_CORRECTION_GAINS` (and relative green balance).

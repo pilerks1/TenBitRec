@@ -11,7 +11,7 @@ The code is the truth for current behavior (AGENTS.md, Change Discipline). Code 
 
 - Read `docs/app-structure.md` first: its index says which doc owns which subject.
 - Sizes: `node .claude/skills/structure-check/check-structure.js docs` (target 5-20 KB; AGENTS.md and README.md exempt).
-- Default scope is every `.md` file in the repo outside `build/`. If the user names docs or an area, audit only those.
+- Default scope is every `.md` file in the repo outside `build/` and `docs/manual/` (the user manual, exempt from the doc rules). If the user names docs or an area, audit only those.
 
 ## 2. Check each doc
 

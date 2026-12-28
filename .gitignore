@@ -22,6 +22,7 @@ CMakeUserPresets.json
 *.aab
 /app/release/
 /release-diagnostics/
+/docs/manual
 
 # Signing keys and credentials: never commit
 /app/key

@@ -74,7 +74,7 @@ class CompatibilityScanner(
             }
             val colorsByCodec = codecs.associateWith { codec ->
                 capabilities[codec]?.let { caps -> query("VideoCapabilities.getSupportedDynamicRanges($codec)") {
-                    CameraXRecordingConfiguration.colors(caps)
+                    CameraXRecordingConfiguration.colors(caps, codec)
                 } }
             }
             val colors = colorsByCodec.values.filterNotNull().flatten().distinct()
@@ -202,7 +202,7 @@ class CompatibilityScanner(
 
     private companion object {
         /** Raise when changed scan code could give the same phone different results or table text. */
-        const val SCAN_RULES_VERSION = 5
+        const val SCAN_RULES_VERSION = 6
     }
 
     private fun support(value: Boolean?): String = when (value) {

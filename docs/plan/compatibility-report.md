@@ -16,7 +16,7 @@ Three tabs:
 | **Camera2** | What both pipelines share: the device, the display, the camera hardware, physical lenses, exposure and processing controls, and the request and result keys the app uses in both modes. Gains the Environment table, moved from the CameraX tab because it applies to both. |
 | **RAW** (new) | RAW mode from end to end, photos and video, in pipeline order: the support summary, camera selection, RAW formats and streams, sensor data, color calibration, noise, lens, capture keys, the capture probe, the GPU engine, memory, the HEIC encoder, the encode probe, later formats, the input and encoder input tiers, and video capture. |
 
-The Camera2 and RAW tabs get a camera selector at the top: the logical camera and each of its physical cameras. RAW data is per physical camera (each has its own sensor profile), so every RAW table reads the selected camera. The default selection is the camera RAW mode would bind.
+The Camera2 and RAW tabs get a camera selector at the top: the logical camera and each of its physical cameras. Every RAW table reads the selected camera. The default selection is camera 0, the only one RAW mode uses; the others are for information.
 
 ### Kinds of entries
 
@@ -34,12 +34,14 @@ Statuses use the existing `CompatibilityStatus` symbols. A probe that hasn't run
 
 All Probe entries are deferred: they are a separate, larger piece of work folded in after the milestones below, not part of them. Until then the report is Static only, as today.
 
-- **When it runs:** automatically the first time Settings › Compatibility check opens and no completed probe is saved for the current environment key; afterwards only on refresh. It runs after the static scan and shows its own progress.
-- **Releasing the camera first:** the probe needs the camera to itself. Before it starts, the app releases the camera from whichever pipeline owned it last, through `CameraRuntime`: CameraX unbinds its use cases, or the Camera2 RAW session closes its session and device. Today the CameraX session can stay bound while the compatibility screen is open, so this release step is new. When the user goes back to the camera screen, the owning pipeline binds again through its normal path, as after a background/resume.
+- **When it runs:** the **required output validation** below (encoder-only synthetic buffers, no camera opened) runs during the existing **first-launch required scan** alongside the static scan (`RequiredScanDialog`, per [../app-structure.md](../app-structure.md#settings-and-compatibility-policy)). The heavier camera and zero-copy **optional optimization probes** run automatically the first time Settings › Compatibility check opens with no completed probe saved for the current probe key (see Where the code goes); afterwards only on refresh, showing their own progress.
+- **Releasing the camera first:** the camera and tier probes need the camera to itself. Before they start, the app releases the camera from whichever pipeline is active, through `CameraSessionManager.deactivate()` ([raw/camera-session.md](raw/camera-session.md#camera-ownership)): CameraX unbinds its use cases, or the Camera2 RAW session closes its session and device. Today the CameraX session can stay bound while the compatibility screen is open, so this release step is new. When the user goes back to the camera screen, the owning pipeline binds again through its normal path, as after a background/resume.
 - **Interrupted probes:** leaving the screen, backgrounding the app, or another app taking the camera cancels the probe, releases everything it opened, and keeps the results gathered so far, marked incomplete. The next open resumes it.
-- **Results:** saved in the report's probe section with their own timestamp; a new environment key marks them stale, as it already does for the rest of the report.
+- **Results:** saved in the report's probe section with their own timestamp; a new probe key marks them stale.
 - **What it covers:** the CameraX probe (in the CameraX tab) and every Probe entry in the RAW tab: the capture probe, the engine probe, the encoder input layout and grid, the encode probe, the input and encoder tier probes with their round trip, and the sustained RAW stream probe.
-- **Tier results:** the tier probes run once per environment key. The input tier and the encoder tier chosen for each encoder are saved with the probe results; the engine and encoders read them from there and never probe during capture. A device with no saved result uses the copy tiers.
+- **Required output validation vs. optional optimization probes:**
+  - **Required output validation** (runs on first launch with the static scan, no camera needed) verifies actual encoded bit depth, `colr`/VUI color tags, range, effective chroma location, and input acceptance **before** enabling that output combination (for example, 10-bit HDR HEIC). An unvalidated combination is not assumed valid just because `MediaCodecList` advertises it.
+  - **Optional optimization probes** (run when Compatibility check opens) test the zero-copy input and encoder tiers once per probe key. The chosen tiers are saved with the probe results; the engine and encoders read them from there and never probe during capture. A device with no saved optimization result safely uses the copy tiers (transport fallback only — copy tiers do not bypass required output validation).
 
 ### Where the code goes
 
@@ -47,16 +49,19 @@ The report only formats results. Each decision it shows is computed by the same 
 
 | Responsibility | Code | Used by |
 | --- | --- | --- |
-| Which camera RAW mode binds (the main lens and how it's opened) | `camera/camera2/RawCameraSelector.kt` (new; pure Camera2 metadata) | `Camera2RawSessionManager`, RAW-mode gate, report |
+| Whether camera 0 lists RAW, and at which sizes | `CameraCatalog` (exists) | `Camera2RawSessionManager`, RAW-mode gate, report |
 | HEIC and other encoder capabilities (bit depths, profiles, sizes, alignment, quality range) | `camera/encoding/RawEncoderCapabilities.kt` (new) | `StillHeifEncoder`, `RawVideoEncoder`, `RawSettings` (graying), gate, report |
 | Vulkan device, features, limits, memory, formats, CPU features | One coarse engine call, exposed as `RawProcessingEngine.describeDevice()`, returning a packed description | Gate, report |
 | The RAW-mode gate (available, or the reason it isn't) | `camera/processing/RawModeSupport.kt` (new), combining the three above | `CameraViewModel` (RAW mode offered or unavailable), report summary |
 | Report tables | `data/compatibility/`: `RawReportCollector`, `EngineReportCollector`, `EncoderReportCollector`, `DeviceReportCollector` (new); `Camera2ReportCollector` gains the shared tables | `CompatibilityScanner` |
 | Which input tier and which encoder tier per encoder to use, from the saved probe results | `camera/processing/ProcessingTierSelector.kt` (new) | `RawProcessingEngine` (frame loop), `StillHeifEncoder`, `RawVideoEncoder`, report |
-| Probes (later phase) | `data/compatibility/`: `CompatibilityProbe.kt` (runs the probe and releases the camera through `CameraRuntime` first), `CameraXProbe.kt` (binds the real CameraX session code), `RawCaptureProbe.kt` (captures through the real `camera/direct/` session code, including the input tier probes and the sustained RAW stream probe), `StillEncoderProbe.kt` (encodes through the real `StillHeifEncoder`), `EncoderTierProbe.kt` (encoder tier probes and the test-pattern round trip, through the real encoder input code) | Compatibility screen, automatically on first open |
-| Screen | `CompatibilityScreen` keeps the scaffold and tab row; each tab moves to its own file: `CompatibilityCameraXTab.kt`, `CompatibilityCamera2Tab.kt`, `CompatibilityRawTab.kt` (the screen is already 250 lines) | |
+| Probes (later phase) | `data/compatibility/`: `CompatibilityProbe.kt` (runs the probe and releases the camera through `CameraSessionManager` first), `CameraXProbe.kt` (binds the real CameraX session code), `RawCaptureProbe.kt` (captures through the real `camera/direct/` session code, including the input tier probes and the sustained RAW stream probe), `StillEncoderProbe.kt` (encodes through the real `StillHeifEncoder`), `EncoderTierProbe.kt` (encoder tier probes and the test-pattern round trip, through the real encoder input code) | Compatibility screen, automatically on first open |
+| Screen | `CompatibilityScreen` keeps the scaffold and tab row; each tab moves to its own file: `CompatibilityCameraXTab.kt`, `CompatibilityCamera2Tab.kt`, `CompatibilityRawTab.kt` (the screen is already over the 250-line target) | |
 
-Report model: `CompatibilityReport` gains `raw: List<CompatibilityTable>`, a per-camera map for the Camera2 and RAW tables, and a `probe` section with its own timestamp. `CompatibilityReportCodec` adds keys only, as `PresetCodec` does. The probe section also holds the chosen tiers. The environment key also gains the engine library version and the GPU driver version (`VkPhysicalDeviceProperties.driverVersion`), so a new engine, or a GPU driver updated apart from the OS, marks the report stale and reruns the tier probes.
+Report model: `CompatibilityReport` gains `raw: List<CompatibilityTable>`, a per-camera map for the Camera2 and RAW tables, and a `probe` section with its own timestamp. `CompatibilityReportCodec` adds keys only, as `PresetCodec` does. The probe section also holds the chosen tiers. 
+The RAW tab and probe section use **two separate cache keys** so a GPU driver update doesn't invalidate encoder validation unnecessarily:
+- **Required encoder validation cache key:** existing environment key + codec identity + resolved output configuration + validation rules version (checked at first launch without loading the engine or reading GPU driver version).
+- **Optional GPU optimization probe key:** required encoder key + engine library version + GPU driver version (`VkPhysicalDeviceProperties.driverVersion`). A new engine or updated GPU driver reruns only the GPU/tier probes, never the CameraX/Camera2 tables or the required encoder validation. The driver version is read when the engine starts for RAW mode or the RAW tab is opened, never at app launch.
 
 ## Camera2 tab (shared by both pipelines)
 
@@ -69,7 +74,8 @@ Report model: `CompatibilityReport` gains `raw: List<CompatibilityTable>`, a per
 | SoC manufacturer and model | `Build.SOC_MANUFACTURER`, `Build.SOC_MODEL` (API 31+) | Static | Telling the two S24 variants apart |
 | Supported ABIs | `Build.SUPPORTED_ABIS` | Static | `arm64-v8a` requirement |
 | Memory page size | `Os.sysconf(OsConstants._SC_PAGESIZE)` | Static | 16 KB page devices |
-| App, CameraX and engine versions | `BuildConfig`, engine version call | Static | Environment key |
+| App and CameraX versions | `BuildConfig` | Static | Environment key |
+| Engine version | Engine version call | Static | Probe key |
 
 ### Display (new)
 
@@ -77,7 +83,7 @@ The preview and the photos are judged on this screen.
 
 | Entry | Source | Kind | Used for |
 | --- | --- | --- | --- |
-| HDR types supported | `Display.getHdrCapabilities().supportedHdrTypes`, `Display.Mode.getSupportedHdrTypes` (API 34+) | Static | HLG preview, HDR photo viewing |
+| HDR types supported | `Display.getMode().getSupportedHdrTypes()` (API 34+); Unknown below API 34, where only a deprecated API reports them | Static | HLG preview, HDR photo viewing |
 | Max luminance, max average, min | `HdrCapabilities.desiredMaxLuminance`, `desiredMaxAverageLuminance`, `desiredMinLuminance` | Static | PQ peak choice |
 | HDR/SDR ratio now, and whether it's available | `Display.isHdrSdrRatioAvailable`, `getHdrSdrRatio` (API 34+) | Static | `HdrBrightnessManagement` |
 | Wide color gamut, preferred wide-gamut color space | `Display.isWideColorGamut`, `getPreferredWideGamutColorSpace` | Static | P3/BT.2020 viewing |
@@ -88,7 +94,7 @@ The preview and the photos are judged on this screen.
 | Entry | Source | Kind | Used for |
 | --- | --- | --- | --- |
 | Sensor orientation | `SENSOR_ORIENTATION` | Static | Rotation in both modes, HEIF `irot` |
-| Timestamp source | `SENSOR_INFO_TIMESTAMP_SOURCE` | Static | Pairing images and results, telemetry |
+| Timestamp source | `SENSOR_INFO_TIMESTAMP_SOURCE` | Static | A/V sync in RAW recording, telemetry |
 
 ### Physical cameras (new)
 
@@ -96,10 +102,9 @@ One row per physical camera behind the logical camera.
 
 | Entry | Source | Kind | Used for |
 | --- | --- | --- | --- |
-| Physical ID, and whether it's in the public camera list | `physicalCameraIds`, `CameraManager.cameraIdList` | Static | Opening the main lens directly or through the logical camera |
-| Focal length and zoom ratio relative to the logical camera | `LENS_INFO_AVAILABLE_FOCAL_LENGTHS`, `CameraCatalog.lensZoomRatio` | Static | Zoom shortcuts, finding the main lens |
-| Lists RAW | Its own `REQUEST_AVAILABLE_CAPABILITIES` | Static | RAW-mode binding (main lens now, other lenses later) |
-| Main lens | `RawCameraSelector` | Static | RAW-mode binding |
+| Physical ID, and whether it's in the public camera list | `physicalCameraIds`, `CameraManager.cameraIdList` | Static | Lens shortcuts |
+| Focal length and zoom ratio relative to the logical camera | `LENS_INFO_AVAILABLE_FOCAL_LENGTHS`, `CameraCatalog.lensZoomRatio` | Static | Zoom shortcuts |
+| Lists RAW | Its own `REQUEST_AVAILABLE_CAPABILITIES` | Static | Other lenses in RAW mode (later) |
 | Sync type | `LOGICAL_MULTI_CAMERA_SENSOR_SYNC_TYPE` | Static | Lens switching behavior |
 
 ### Exposure, Ranges, Processing, Dynamic Range Profiles, Metering (existing)
@@ -150,7 +155,7 @@ The measured maximum feeds the bitrate rules in `camera/model/` so the bitrate f
 
 ## RAW tab (new)
 
-Tables in pipeline order, from the support summary to video capture, in [raw/compatibility-tab.md](raw/compatibility-tab.md). Every Camera2 entry reads the selected camera.
+Tables in pipeline order, from the support summary to video capture, in [raw/compatibility-tab.md](raw/compatibility-tab.md) (tables 1–10) and [raw/compatibility-encoders.md](raw/compatibility-encoders.md) (tables 11–17). Every Camera2 entry reads the selected camera.
 
 ## Manual checks
 
@@ -160,9 +165,9 @@ These stay by hand and aren't shown in the report. The pipeline docs list them a
 | --- | --- | --- |
 | Preview buffer dataspace matches the chosen profile | `adb shell dumpsys SurfaceFlinger` | [raw/preview.md](raw/preview.md#device-checks) |
 | HLG preview looks like HDR | By eye | [raw/preview.md](raw/preview.md#device-checks) |
-| EXIF block valid to spec | `exiftool -validate -warning -a` on the PC | [raw/encoding.md](raw/encoding.md#device-checks) |
-| Orientation correct in Samsung Gallery, Google Photos and on a PC | By eye | [raw/encoding.md](raw/encoding.md#device-checks) |
-| Which frame-contract fields `DngCreator` writes | `exiftool` on a DNG | [raw/encoding.md](raw/encoding.md#device-checks) |
+| EXIF block valid to spec | `exiftool -validate -warning -a` on the PC | [raw/photo-output.md](raw/photo-output.md#device-checks) |
+| Orientation correct in Samsung Gallery, Google Photos and on a PC | By eye | [raw/photo-output.md](raw/photo-output.md#device-checks) |
+| Which frame-contract fields `DngCreator` writes | `exiftool` on a DNG | [raw/photo-output.md](raw/photo-output.md#device-checks) |
 | Desktop harness matches the phone within tolerance | Harness comparison | [raw/engine.md](raw/engine.md#desktop-harness) |
 | CameraX handoffs, focus, CCT, metering, recording behavior | On device | [camera-control.md](../camera-control.md#device-checks) |
 
@@ -170,9 +175,9 @@ These stay by hand and aren't shown in the report. The pipeline docs list them a
 
 Each static part lands with the milestone that first needs it ([raw/design.md](raw/design.md#milestones)):
 
-1. **Encoder check milestone:** split the screen into tab files; add the Device and Display tables, the HEIC encoder table (13, static entries), later-format encoders (15), the RAW format, bit depth and frame-duration entries of table 3, the hardware buffer allocation entries of table 16, and the static entries of table 17. None needs the engine. Run on both S24 variants.
-2. **Curve port milestone:** the engine library is in the app, so add `describeDevice()` and the GPU engine table (11, static entries, including host pointer import and timeline semaphores), the Vulkan format entries of table 16, CPU features, and the Memory table (12). The environment key gains the engine and GPU driver versions.
-3. **Camera2 RAW session milestone:** `RawCameraSelector` and the RAW static tables (1–9), the Physical cameras and Request and result pipeline tables, and moving "Preview" and Environment.
-4. **Photo slice milestone:** the summary gate wired to RAW mode.
-5. **Video slice milestone:** the video capture summary row (1) wired to recording in RAW mode.
-6. **Probe phase (later, separate work):** releasing the camera through `CameraRuntime`, the automatic first-open run, the CameraX resolution and bitrate probes, the RAW capture probe (10), the engine probe, the encoder input-layout and grid entries, the encode probe (14), the input and encoder tier probes with the round trip and `ProcessingTierSelector` (16), and the sustained RAW stream probe (17). Until it lands, every device uses the copy tiers.
+1. **M2 (device feasibility spike):** split the screen into tab files; add the minimum static encoder and RAW-stream checks needed for the S24 check (HEIC table 13 static entries, RAW format/bit-depth/frame-duration entries of table 3, hardware buffer allocation entries of table 16, static entries of table 17). None needs the engine.
+2. **M3 (curve port):** the engine library is in the app, so add `describeDevice()` and the GPU engine table (11, static entries), Vulkan format entries of table 16, CPU features, and Memory table (12). Engine and GPU driver versions belong only in the optional GPU optimization probe key, never the required encoder validation key.
+3. **M4 (Camera2 RAW session):** RAW static tables (1–9), Physical cameras, Request/result pipeline tables, and moving "Preview" and Environment.
+4. **M5 (photo slice):** summary gate wired to RAW mode, and **required output validation** (Table 14 at the actual resolved output size, bounded runtime/progress/saved results) running in the first-launch required scan.
+5. **M6 (video slice & recording):** video capture summary row (1) wired to recording in RAW mode.
+6. **Later (separate, optional work):** releasing the camera through `CameraSessionManager`, table 15 later-format encoders, CameraX resolution and bitrate probes, RAW capture probe (10), engine probe, input/encoder tier probes with round trips and `ProcessingTierSelector` (16), and sustained RAW stream probe (17). Until then, every device uses the copy tiers for pixel transport (required output validation still gates enabled outputs).

@@ -2,12 +2,21 @@ package com.pilerks1.tenbitrec.ui.camera
 
 import android.util.Range
 import android.util.Rational
+import com.pilerks1.tenbitrec.camera.model.Camera2Control
+import com.pilerks1.tenbitrec.camera.model.Camera2ModeCapabilities
+import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraZoomState
 import com.pilerks1.tenbitrec.camera.model.GammaMode
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostObservation
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
+import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
+import com.pilerks1.tenbitrec.camera.model.PreviewOptions
+import com.pilerks1.tenbitrec.camera.model.RecordingOptions
+import com.pilerks1.tenbitrec.camera.model.StabilizationSupport
+import com.pilerks1.tenbitrec.camera.model.VideoColorOption
+import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.camera.model.ZoomInventory
 import com.pilerks1.tenbitrec.camera.model.ZoomShortcut
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
@@ -23,6 +32,45 @@ private object UiTestbedCameraData {
         }
         CameraZoomState(ZoomInventory("testbed-main", lenses), 1f, 0.5f, 10f, true)
     }
+
+    private val sdr = listOf(VideoColorOption(8, VideoEncoding.SDR), VideoColorOption(8, VideoEncoding.UNSPECIFIED))
+    private val hdr = listOf(VideoEncoding.HLG, VideoEncoding.HDR10, VideoEncoding.HDR10_PLUS, VideoEncoding.UNSPECIFIED)
+        .map { VideoColorOption(10, it) }
+    private val dolbyVision = listOf(8, 10).map { VideoColorOption(it, VideoEncoding.DOLBY_VISION) }
+
+    val recordingOptions = RecordingOptions(
+        videoCodecs = listOf("video/avc", "video/hevc", "video/av01", "video/apv", "video/dolby-vision", "video/x-vnd.on2.vp9"),
+        audioCodecs = listOf("audio/mp4a-latm", "audio/opus", "audio/vorbis"),
+        colorsByVideoCodec = mapOf(
+            null to sdr + hdr + dolbyVision,
+            "video/avc" to sdr,
+            "video/hevc" to sdr + hdr,
+            "video/av01" to sdr + hdr,
+            "video/apv" to hdr,
+            "video/dolby-vision" to dolbyVision,
+            "video/x-vnd.on2.vp9" to sdr + hdr.filter { it.encoding == VideoEncoding.HDR10 || it.encoding == VideoEncoding.UNSPECIFIED }
+        )
+    )
+
+    val previewOptions = PreviewOptions(
+        frameRates = listOf(Range(15, 30), Range(24, 24), Range(30, 30), Range(30, 60), Range(60, 60)),
+        dynamicRanges = PreviewDynamicRange.entries,
+        stabilization = StabilizationSupport(preview = true, video = true)
+    )
+
+    private val camera2Modes = Camera2ModeCapabilities(
+        mapOf(
+            Camera2Control.COLOR_CORRECTION_ABERRATION_MODE to listOf(0, 1, 2),
+            Camera2Control.CONTROL_AF_MODE to listOf(3, 4, 5),
+            Camera2Control.DISTORTION_CORRECTION_MODE to listOf(0, 1, 2),
+            Camera2Control.EDGE_MODE to listOf(0, 1, 2, 3),
+            Camera2Control.HOT_PIXEL_MODE to listOf(0, 1, 2),
+            Camera2Control.NOISE_REDUCTION_MODE to listOf(0, 1, 2, 3, 4),
+            Camera2Control.SHADING_MODE to listOf(0, 1, 2)
+        )
+    )
+
+    val camera2Settings = Camera2Settings().reconcile(camera2Modes)
 
     val allControlsCapabilities = CameraCapabilities(
         isoRange = Range(50, 12_800),
@@ -51,6 +99,7 @@ private object UiTestbedCameraData {
         supportsAeLock = true,
         supportsPostRawSensitivityBoost = true,
         supportsLowLightBoost = true,
+        camera2Modes = camera2Modes,
         gammaModes = GammaMode.entries - GammaMode.AUTO,
         maxTonemapCurvePoints = 1024,
         zoomRatioRange = Range(testbedZoomState.minRatio, testbedZoomState.maxRatio)
@@ -105,6 +154,9 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
         isCameraReady = true,
         previewPlaceholderLabel = "UI TESTBED — NO CAMERA",
         cameraCapabilities = UiTestbedCameraData.allControlsCapabilities,
-        zoomState = UiTestbedCameraData.testbedZoomState
+        zoomState = UiTestbedCameraData.testbedZoomState,
+        recordingOptions = UiTestbedCameraData.recordingOptions,
+        previewOptions = UiTestbedCameraData.previewOptions,
+        camera2Settings = UiTestbedCameraData.camera2Settings
     )
 }

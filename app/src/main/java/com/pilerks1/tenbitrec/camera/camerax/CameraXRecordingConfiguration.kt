@@ -29,7 +29,7 @@ object CameraXRecordingConfiguration {
         val video = supportedVideoMimeTypes()
         val audio = supportedAudioMimeTypes()
         val colors = (listOf<String?>(null) + video).associateWith { mime ->
-            colors(videoCapabilities(cameraInfo, mime))
+            colors(videoCapabilities(cameraInfo, mime), mime)
         }
         // Every device codec is listed; codecs without colors on this camera are grayed, not hidden.
         return RecordingOptions(
@@ -44,11 +44,16 @@ object CameraXRecordingConfiguration {
         if (mimeType == null) Recorder.getVideoCapabilities(cameraInfo)
         else Recorder.getVideoCapabilities(cameraInfo, mimeType)
 
-    fun colors(capabilities: VideoCapabilities?): List<VideoColorOption> {
+    /**
+     * Dolby Vision is an encoder format as well as a color encoding, so its codec never offers
+     * Unspecified: CameraX could resolve that to another range and leave the encoder without a profile.
+     */
+    fun colors(capabilities: VideoCapabilities?, mimeType: String?): List<VideoColorOption> {
         val reported = capabilities?.supportedDynamicRanges.orEmpty().mapNotNull { range ->
             VideoEncoding.entries.firstOrNull { encodingValue(it) == range.encoding }
                 ?.let { VideoColorOption(range.bitDepth, it) }
         }.filter { it.bitDepth == 8 || it.bitDepth == 10 }.distinct()
+        if (mimeType == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) return reported
         return reported + reported.map { VideoColorOption(it.bitDepth, VideoEncoding.UNSPECIFIED) }.distinct()
     }
 

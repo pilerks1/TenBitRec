@@ -16,23 +16,31 @@ Current:
 | --- | --- |
 | [app-structure.md](app-structure.md) | Source map, conventions, runtime flow, build variants, settings and compatibility policy, what the compatibility report shows today, device acceptance (this file) |
 | [camera-control.md](camera-control.md) | Camera control shared by every pipeline (layer boundary, sources of truth, request compilation and submission, exposure handoffs, results and telemetry), then the CameraX video pipeline (session flow, request backend, settings policy, device checks) |
+| [manual/manual.html](manual/manual.html) | The user manual for people using the app, not agents. Exempt from the doc rules in `AGENTS.md`; `manual/build.ps1` makes its PDF |
 
 Planned:
 
 | Doc | Covers |
 | --- | --- |
-| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages and `engine/`, renames, one request-backend interface for both pipelines, tone curves move to C++ |
+| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages and `engine/`, renames, the request-backend interface and what RAW mode reuses, tone curves move to C++ |
 | [plan/compatibility-report.md](plan/compatibility-report.md) | The report's plan: tabs, kinds of entries, the probe, where the code goes, the shared Camera2 tab, CameraX probes, manual checks, order of work |
 | [plan/raw/design.md](plan/raw/design.md) | RAW mode (Camera2 full ownership, photo and video): high-level design, decisions, settings, timelines, device support, milestones |
-| [plan/raw/kotlin-integration.md](plan/raw/kotlin-integration.md) | RAW mode: Kotlin packages, frame loop ownership, the engine wrapper, background completion, `RawCaptureController` |
-| [plan/raw/camera-session.md](plan/raw/camera-session.md) | RAW mode: Camera2 session, the RAW stream, camera binding, zoom, rotation, photo and recording capture |
+| [plan/raw/kotlin-integration.md](plan/raw/kotlin-integration.md) | RAW mode: Kotlin packages, frame loop ownership, the engine wrapper, background completion, aspect and resolution controls, `RawCaptureController` |
+| [plan/raw/camera-session.md](plan/raw/camera-session.md) | RAW mode: camera ownership and mode switching, the Camera2 session, the RAW stream, camera 0, resolution, zoom, rotation |
+| [plan/raw/capture.md](plan/raw/capture.md) | RAW mode: the one request handler, frame rate ownership, tap to meter, photo and recording capture |
 | [plan/raw/preview.md](plan/raw/preview.md) | RAW mode: the live preview (ISP first, GPU later) |
-| [plan/raw/engine.md](plan/raw/engine.md) | RAW mode: the C++/Vulkan engine, input tiers, structure, shaders and math, output, job queue, desktop harness |
-| [plan/raw/frame-contract.md](plan/raw/frame-contract.md) | RAW mode: the engine's input contract, crop geometry and resampling, JNI packing |
+| [plan/raw/engine.md](plan/raw/engine.md) | RAW mode: the C++/Vulkan engine, input tiers, structure, output, job queue, desktop harness |
+| [plan/raw/passes.md](plan/raw/passes.md) | RAW mode: the shader architecture: pass interface, stages, photo and video kernels, adding shaders |
+| [plan/raw/frame-contract.md](plan/raw/frame-contract.md) | RAW mode: the engine's input contract, capture sets, crop geometry, output sizes and resampling, JNI packing |
 | [plan/raw/native-code.md](plan/raw/native-code.md) | RAW mode: native toolchain, flags, CMake, Vulkan, Slang and JNI rules |
-| [plan/raw/color.md](plan/raw/color.md) | RAW mode: color science |
-| [plan/raw/encoding.md](plan/raw/encoding.md) | RAW mode: hand-off to encoding, encoder input tiers, photo container, EXIF, DNG, video encoding, audio and muxing, licensing |
-| [plan/raw/compatibility-tab.md](plan/raw/compatibility-tab.md) | RAW mode: the compatibility report's RAW tab, table by table |
+| [plan/raw/color.md](plan/raw/color.md) | RAW mode: color architecture, Day-1 baseline stage map (BT.709, no denoise, neutral clamp, hard clip), and core invariants |
+| [plan/raw/color-output.md](plan/raw/color-output.md) | RAW mode: color output: Y'CbCr conversion, range, chroma location, dither, color tags, HDR photos |
+| [plan/raw/color-long-term.md](plan/raw/color-long-term.md) | RAW mode: color algorithm catalog — deferred Day-1 upgrades and long-term systems (denoise, highlights, demosaic, curves, App AE/WB, ACES/AgX) |
+| [plan/raw/temporal-denoise.md](plan/raw/temporal-denoise.md) | RAW mode: future Stage `1.4` temporal denoise and alignment for photo bursts and video MCTF |
+| [plan/raw/encoding.md](plan/raw/encoding.md) | RAW mode: hand-off to encoding, storage, encoder input tiers, video encoding, audio and muxing, licensing |
+| [plan/raw/photo-output.md](plan/raw/photo-output.md) | RAW mode: photo files: HEIC, DNG, EXIF, formats beyond 10 bits |
+| [plan/raw/compatibility-tab.md](plan/raw/compatibility-tab.md) | RAW mode: the compatibility report's RAW tab, tables 1–10: camera and capture |
+| [plan/raw/compatibility-encoders.md](plan/raw/compatibility-encoders.md) | RAW mode: the compatibility report's RAW tab, tables 11–17: GPU engine, memory, encoders, tiers, video capture |
 
 Update the doc that owns an area when you move files or change its ownership, flow, or rules. Rules that apply to more than one pipeline live in this file or the shared sections of `camera-control.md` only; pipeline docs and sections refer to them and do not repeat them. Docs in `docs/` and `docs/plan/` target 5-20 KB each (see `AGENTS.md`).
 

@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlPanelContent
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlTouchTargets
-import com.pilerks1.tenbitrec.ui.camera.controls.ControlStage
 import com.pilerks1.tenbitrec.ui.camera.controls.ManualResetButton
 import com.pilerks1.tenbitrec.ui.camera.controls.PrimaryCameraActions
 import com.pilerks1.tenbitrec.ui.camera.controls.SecondaryControlsRail
@@ -164,7 +163,7 @@ internal fun CameraScreen(
                         Icon(
                             imageVector = ImageVector.vectorResource(R.drawable.ic_mode_night),
                             contentDescription = stringResource(R.string.ui_low_light_boost_active),
-                            tint = ControlStage.ON.contentColor,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(CameraDimensions.LOW_LIGHT_BOOST_INDICATOR_DP.dp)
                         )
                     }

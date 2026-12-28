@@ -91,6 +91,7 @@ Build flags, CMake, Vulkan setup, Slang flags, and the detailed JNI and Kotlin-s
 - Deliberate larger-file exceptions: `CameraViewModel` wiring, `CameraControlCoordinator` serialization/recovery, and `CameraXSessionManager` lifecycle/observation. Do not scatter their coupled state just to reduce line counts.
 - A folder should represent a substantial responsibility; a file should be a useful ownership or lookup boundary. Keep related companion declarations together. Avoid single-file wrapper folders. Small independent contracts may stay separate.
 - Docs in `docs/` and `docs/plan/` target 5-20 KB each. Split a larger doc by subject and fold a smaller one into its closest neighbor. A doc may fall outside that range when one file name holds everything for its topic well and splitting or combining it would make it harder to read. `AGENTS.md` and `README.md` are exempt: `AGENTS.md` stays one file, loaded by every agent session, and holds only rules that apply to every change, with pointers to the docs for detail.
+- `docs/manual/` is the user manual (HTML source and images; `build.ps1` makes `MANUAL.pdf` in the repository root). It is exempt from every doc rule in this file: size, format, ownership, and keeping docs current in the same change.
 
 ## Change Discipline
 

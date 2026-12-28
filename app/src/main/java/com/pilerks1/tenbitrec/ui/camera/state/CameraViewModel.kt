@@ -133,7 +133,7 @@ internal class CameraViewModel(
         collectRecordingState()
         collectState(cameraManager.lowLightBoostState) { state, boost -> state.copy(lowLightBoostState = boost) }
         collectState(controlCoordinator.lowLightBoostRequest) { state, request -> state.copy(lowLightBoostRequest = request) }
-        collectState(cameraManager.recordingOptions) { state, options -> state.copy(recordingOptions = options) }
+        if (cameraRuntime.usesCameraHardware) collectState(cameraManager.recordingOptions) { state, options -> state.copy(recordingOptions = options) }
         collectState(controlCoordinator.meteringState) { state, metering -> state.copy(meteringState = metering) }
         if (cameraRuntime.usesCameraHardware) collectState(cameraManager.zoomState) { state, zoom ->
             state.copy(zoomState = zoom, isCameraReady = zoom.isReady)

@@ -5,8 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersionCode = 4
-val appVersionName = "v0.1.2-beta"
+val appVersionCode = 5
+val appVersionName = "v0.1.3-beta"
 
 android {
     namespace = "com.pilerks1.tenbitrec"
