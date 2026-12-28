@@ -2,7 +2,7 @@
 
 Status: planned, not implemented. Nothing in this doc exists in code yet.
 
-The color architecture for RAW photos and video: how sensor values flow from mosaic to encoded `R′G′B′`, what stays fixed from Day 1, and what is minimal on Day 1 versus deferred. The exact shader math will live in a separate math plan written next. Every chosen algorithm (both Day 1 and deferred/long-term) is recorded in [color-long-term.md](color-long-term.md). Stage `6.1` (Y′CbCr, range, chroma siting, tags) is in [color-output.md](color-output.md).
+The color architecture for RAW photos and video: how sensor values flow from mosaic to encoded `R′G′B′`, what stays fixed from Day 1, and what is minimal on Day 1 versus deferred. Exact Day-1 shader math, `fp16`-first precision rules (16-bit storage buffers), and A/B two-dispatch layout live in [color-math.md](color-math.md). Every chosen algorithm (both Day 1 and deferred/long-term) is recorded in [color-long-term.md](color-long-term.md). Stage `6.1` (Y′CbCr, range, chroma siting, tags) is in [color-output.md](color-output.md).
 
 ## Direction
 
@@ -21,7 +21,7 @@ Stage numbers follow **color domain (`Domain.Step`)**. Every stage sits behind t
 | `0.1` | Capture + exposure | `0` Packed CFA int | ISP AE or manual | App AE |
 | `1.1` | Unpack & normalize | `1` Signed CFA mosaic `[<0..1]` | Dynamic (else static) BL/WL per CFA channel; keep `< 0` | `RAW14`, optical-black FPN check |
 | `1.2` | Hot/dead pixels | `1` Signed CFA mosaic | **Pass-through (none)** | Mapped defects + noise-gated outliers + star/glint guard |
-| `1.3` | Saturation mask | `1` Mosaic + auxiliary mask | **Simple clip flag** in auxiliary buffer slot | Calibrated `smoothstep` ramp + `C_c(x, y) = L_c · g_c` |
+| `1.3` | Saturation mask | `1` Mosaic + auxiliary mask | Auxiliary buffer hook kept (unused by Day-1 `1.8`) | Calibrated `smoothstep` ramp + `C_c(x, y) = L_c · g_c` |
 | `1.4` | Raw denoise *(pre-LSC/WB)* | `1` Signed CFA mosaic | **Pass-through (none)** | Bilateral → guided → EAW → Hybrid BM3D+EAW; [temporal](temporal-denoise.md) |
 | `1.5` | Lens shading (LSC) | `1` Signed CFA mosaic `(-∞, +∞)` | **Bilinear** map (`1.0` when absent) | — (permanent) |
 | `1.6` | White balance | `1` Signed CFA mosaic `(-∞, +∞)` | One `CameraNeutral` `N` (`R`, `G_even`, `G_odd`, `B`) | App WB |
@@ -31,14 +31,14 @@ Stage numbers follow **color domain (`Domain.Step`)**. Every stage sits behind t
 | `2.2` | False-color suppression | `2` Signed camera linear RGB | **Pass-through (none)** | Selective `R−G`/`B−G` median; wide chroma denoise |
 | `3.1` | DNG CST + `s_exp` | `3` Signed working linear RGB | Adobe DNG dual-illuminant → output primaries, `s_exp` folded in | Wide working space (`BT.2020` / `ACEScg`), DCP `HueSatMap` |
 | `4.1` | Gamut / DRT | `4` Display linear | **Negative pull-in + hard clip at `1.0`** (BT.709) | BT.2390 SDR shoulder, identity HLG/PQ/Log, AgX, ACES, RGC/OkLCh |
-| `5.1` | Encoding curve | `5` Encoded `R′G′B′` `[0..1]` | **BT.709 OETF only** (analytic `fp32`, pure encode + clamp) | HLG, PQ (+ BT.2390 / hard clip), Apple Log; DRT inverse EOTF |
+| `5.1` | Encoding curve | `5` Encoded `R′G′B′` `[0..1]` | **BT.709 OETF only** (analytic `fp32`, pure encode; `4.1` already clamps) | HLG, PQ (+ BT.2390 / hard clip), Apple Log; DRT inverse EOTF |
 | `6.1` | Quantize & Y′CbCr | `6` `Y′CbCr` 4:2:0 | *M5+* ([color-output.md](color-output.md)) | TPDF dither, luma-guided 4:2:0 |
 
 ## Core invariants (do not break as passes grow)
 
-1. **Signed floating point through `4.1`:** never unconditionally clamp `< 0` or `> 1.0` in `1.1`–`3.1`. Early clamping biases shadow noise upward (green/purple cast) and breaks LSC corners, WB gains, matrix conversion, and MHC overshoot.
-2. **Auxiliary `1.3` mask slot:** carry the saturation buffer forward across dispatch boundaries; never recompute it from a denoised, shaded, or reconstructed mosaic.
-3. **One authoritative `CameraNeutral` `N`:** derive `1.6` mosaic gains and `3.1` WB compensation (`G_wb = diag(1/N.r, 1, 1/N.b)`) from the same `N`, enforcing the neutrality invariant (unclipped neutral input `N` exits `3.1` with equal `R, G, B` scaled by `s_exp`). Never silently fall back to unity `(1, 1, 1)` on missing WB (retain last valid in video; fail/preserve RAW for photo).
+1. **Signed floating point through `4.1`:** never unconditionally clamp `< 0` or `> 1.0` in `1.1`–`3.1`. Early clamping biases shadow noise upward (green/purple cast) and breaks LSC corners, WB gains, matrix conversion, and MHC overshoot. *Day-1 exception:* `1.8`'s neutral clamp applies `min(corrected, minClipCeil)` to every site (using each channel's effective saturation code) to prevent magenta highlights when green clips first; this intentionally drops unclipped R/B detail above `minClipCeil` until diffusion reconstruction lands.
+2. **Auxiliary `1.3` mask slot:** keep the slot in [passes.md](passes.md) and carry the saturation buffer forward across dispatch boundaries once `1.4` or `1.8` diffusion consumes it; never recompute it from a denoised, shaded, or reconstructed mosaic. (Day-1 `1.8` neutral clamp needs no mask.)
+3. **One authoritative `CameraNeutral` `N`:** normalize `N` once to green `1` (`sqrt(G_even · G_odd)`), then derive `1.6` mosaic gains and `3.1` WB compensation (`G_wb = diag(1/N.r, 1, 1/N.b)`) from the same `N`, enforcing the neutrality invariant (unclipped neutral input `N` exits `3.1` with equal `R, G, B` scaled by `s_exp`). Never silently fall back to unity `(1, 1, 1)` on missing WB (retain last valid in video; fail/preserve RAW for photo).
 4. **Exposure scale folded into `3.1`:** separate *measured sensor grey*, *assumed `GammaSettings.aeGreyPoint`*, and each curve's fixed grey reference (`0.18` BT.709/Apple Log, `0.04769326` HLG, `PqReferenceOotf.SCENE_GREY` PQ). Multiply `s_exp = curveGreyReference / assumedSensorGrey` into the CPU `CameraToOutput` matrix so `4.1` sees exposure-scaled linear values and `5.1` purely encodes.
 5. **Pre-LSC noise model:** future `1.4` denoise runs *before* `1.5` LSC and `1.6` WB, where `SENSOR_NOISE_PROFILE` (`S`, `O`) stays nominally constant across the sensor (verify center vs. corner uniformity when `SENSOR_INFO_LENS_SHADING_APPLIED` is `true`).
 6. **Channel-order rule:** `SENSOR_BLACK_LEVEL_PATTERN`, `SENSOR_DYNAMIC_BLACK_LEVEL`, and `SENSOR_NOISE_PROFILE` use **CFA order**; `COLOR_CORRECTION_GAINS` and `STATISTICS_LENS_SHADING_CORRECTION_MAP` use **row-parity `[R, G_even, G_odd, B]`** (not `[R, Gr, Gb, B]`, which swaps greens on `GBRG` and `BGGR`). Always apply `STATISTICS_LENS_SHADING_CORRECTION_MAP` even when `SENSOR_INFO_LENS_SHADING_APPLIED` is `true` (Android stores remaining gains).
@@ -51,9 +51,8 @@ Stage numbers follow **color domain (`Domain.Step`)**. Every stage sits behind t
 
 At `4080 × 3060`, RAW mode processes `~375 MP/s` (30 fps) and `~749 MP/s` (60 fps). The Day-1 baseline stages (`1.1`, `1.3`, `1.5`, `1.6`, `1.8` neutral clamp, `2.1` MHC, `3.1`, `4.1` hard clip, `5.1` BT.709, `6.1`) are well-suited to mobile GPUs and fuse cleanly for video ([passes.md](passes.md#kernels)).
 
-## Next doc & open questions
+## Open questions
 
-- **Next doc (to write):** the math plan covering exact formulas and shader code for the Day-1 stages above.
 - **Open items:**
   - Whether to warn in UI when extreme `aeGreyPoint` sacrifices highlight headroom.
   - S24 grey-card measurement (informs a future single-measured-grey Auto default).

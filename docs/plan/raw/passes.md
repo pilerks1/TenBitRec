@@ -2,7 +2,7 @@
 
 Status: planned, not implemented. Nothing in this doc exists in code yet.
 
-How the engine's processing steps are defined and combined for photos and video. The engine that runs them is in [engine.md](engine.md), the frames they receive in [frame-contract.md](frame-contract.md), and the color math in [color.md](color.md).
+How the engine's processing steps are defined and combined for photos and video. The engine that runs them is in [engine.md](engine.md), the frames they receive in [frame-contract.md](frame-contract.md), the color architecture in [color.md](color.md), and the concrete Day-1 shader math and tiling rules in [color-math.md](color-math.md) (kept separate so this doc stays focused on the generic pass/scheduler contract).
 
 ## Goals
 
@@ -46,7 +46,7 @@ The stage graph, matching [color.md](color.md). Deferred stages stay in the list
 | --- | --- | --- |
 | `1.1` Normalize | RAW → mosaic | Active (unpack, BL/WL, keep `< 0`) |
 | `1.2` Hot/dead pixels | Mosaic → mosaic | Pass-through (later) |
-| `1.3` Saturation mask | Mosaic → mosaic + auxiliary mask | Active (simple clip flag in auxiliary slot) |
+| `1.3` Saturation mask | Mosaic → mosaic + auxiliary mask | Planned hook kept (unused by Day-1 `1.8`; consumed by `1.4`/`1.8` diffusion) |
 | `1.4` Raw denoise *(pre-LSC/WB)* | Mosaic + mask → mosaic | Pass-through (later) |
 | `1.5–1.6` Lens shading → white balance | Mosaic → mosaic (signed) | Active (bilinear LSC, `CameraNeutral` WB) |
 | `1.7` Green equilibration | Mosaic + mask → mosaic | Pass-through (later) |
@@ -65,8 +65,8 @@ The builder checks that each pass's input type matches the output before it. A p
 
 Each Vulkan pass is written once, as a function in a Slang module. Kernels call the functions:
 
-- **Photo (Day 1):** one compute shader per active pass, dispatched over tiles. Heavy algorithms fit here later.
-- **Video (future, M6):** group passes into as few dispatches as practical (keeping full-res RGB intermediates out of the video path where practical; single-channel `R16F` mosaic intermediate is ~1.5 GB/s at 30 fps / 3.0 GB/s at 60 fps, plus the auxiliary `1.3` mask buffer, vs. 6–24 GB/s for RGBA intermediates). Benchmark 2- vs. 3-dispatch layouts once video lands; future multi-pass stages (such as `1.8` diffusion) stay as separate half-res passes or use a local-radius fast variant ([color-long-term.md](color-long-term.md)).
+- **Photo (Day 1):** **two dispatches** (A: `1.1`–`1.8` → full-size 16-bit `half2` storage-buffer mosaic; one `VkBufferMemoryBarrier` after all A tiles; B: `2.1`–`5.1` → output, using `fp16` storage + `fp32` MHC with `[numthreads(16, 8, 1)]` quads and direct L1 24-sample reuse, no LDS). Theoretical payload at 12.5 MP is ~150 MB (`RGB16` buffer) / ~112 MB (`P010`) vs. ~950 MB for one dispatch per pass (see [color-math.md](color-math.md#2-day-1-architecture-ab-two-dispatch-with-direct-24-sample-mhc)). Uses a `half2` storage buffer rather than an `R16F` storage image (`shaderStorageImageExtendedFormats` is not in the baseline). Heavy algorithms (e.g. `1.4` denoise, `1.8` diffusion) split Dispatch A and activate the `1.3` mask slot when they land.
+- **Video (future, M6):** benchmark A/B (direct 24-sample reuse vs. LDS `8×8`/`16×8`) against a fused single dispatch (single-channel `half` storage-buffer mosaic intermediate is ~1.5 GB/s at 30 fps / 3.0 GB/s at 60 fps vs. 6–24 GB/s for RGBA intermediates, and avoids the ~41% redundant mosaic halo work of `32×16` fused tiles); also benchmark full fusion for photos. Future multi-pass stages (such as `1.8` diffusion) stay as separate half-res passes or use a local-radius fast variant ([color-long-term.md](color-long-term.md)).
 
 The final kernel is a fragment shader where the encoder buffer allows only color-attachment writes, and compute otherwise. Video kernels are built ahead of time, one per selectable demosaic. Curves and matrices are data, so changing them needs no new kernel.
 

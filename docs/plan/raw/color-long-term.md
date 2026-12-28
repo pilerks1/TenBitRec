@@ -2,7 +2,7 @@
 
 Status: planned, not implemented. Nothing in this doc exists in code yet.
 
-The lossless record of every color algorithm choice for RAW mode — both the **deferred single-frame upgrades** moved out of Day 1 ([color.md](color.md)) and the **longer-term features**. Implementation formulas and shader code belong in the separate math plan, not here. Every item plugs into the pass interface in [passes.md](passes.md). Clean-room implementations only (no GPL code).
+The lossless record of every color algorithm choice for RAW mode — both the **deferred single-frame upgrades** moved out of Day 1 ([color.md](color.md)) and the **longer-term features**. Day-1 implementation formulas and shader code live in [color-math.md](color-math.md). Every item plugs into the pass interface in [passes.md](passes.md). Clean-room implementations only (no GPL code).
 
 ## Deferred Day-1 & single-frame upgrades
 
@@ -46,10 +46,10 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 - **`2.2` False-color suppression** *(deferred from Day 1)*: blend `R−G` and `B−G` toward their 3×3 medians (leaving `G` untouched) gated by *both* high-frequency green contrast and low surrounding chroma (suppresses B&W zipper/branch fringes while preserving small red LEDs / saturated text). Pair later with a wider low-res `R−G`/`B−G` chroma denoise pass for high-ISO photos.
 
 ### `3.1` Adobe DNG CST nuances *(details for the math plan)*
-- Dual-illuminant **endpoint interpolation** (`M_i = AB · CC_i · CM_i`, `XYZtoCamera(t) = t·M1 + (1−t)·M2`, never interpolate `CC` and `CM` separately).
+- Dual-illuminant interpolation per **Adobe DNG 1.6 Ch. 6**: interpolate `CameraCalibration1/2` (`CC`), `ColorMatrix1/2` (`CM`), and `ForwardMatrix1/2` (`FM`) **individually** linearly in inverse CCT `1/T` (never interpolate combined `AB · CC · CM`).
 - **Robertson** CCT/tint estimation (not McCamy); map all DNG/EXIF `LightSource` enum codes; guard `T1 == T2`, iteration caps, and singular matrices.
-- Prefer **`ForwardMatrix1/2`** (single FM allowed per DNG SDK; per-row normalize `FM_i · (1,1,1) = XYZ_D50`). Fallback to `ColorMatrix` normalizing **both** `CameraToXYZ` and `XYZ_scene_white` by `whiteY`.
-- **Bradford** chromatic adaptation D50 → D65 (or D60 for `ACEScg`).
+- Prefer **`ForwardMatrix1/2`** (single FM allowed per DNG SDK; per-row normalize `FM_i · (1,1,1) = XYZ_D50`), computing `ReferenceNeutral = inv(AB · CC) · N`, `D = diag(1 / ReferenceNeutral)`, and `CameraToXYZ_D50 = FM · D · inv(AB · CC)`. Fallback to `ColorMatrix` (`XYZtoCamera = AB · CC · CM`), normalizing **both** `CameraToXYZ` and `XYZ_scene_white` by `whiteY`.
+- **Bradford** chromatic adaptation: **D50 → D65** (or D60 for `ACEScg`) on the `ForwardMatrix` path; **`XYZ_scene_white → D65`** (or D60) on the `ColorMatrix` fallback path (which outputs `XYZ_scene_white`, not D50).
 - Carry real `AnalogBalance` and verify calibration signatures on external desktop DNGs; `CalibrationTransform` defaults to identity; single-illuminant uses illuminant 1 directly.
 - Fold in `s_exp` and compensate `inverse(G_wb)` on both paths.
 
@@ -118,7 +118,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 | Auto, colorimetric RAW *(test on S24)* | `SENSOR_NEUTRAL_COLOR_POINT` (optionally keeping relative `G_even`/`G_odd` from `COLOR_CORRECTION_GAINS`) |
 | Auto, ISP appearance match | Applied `COLOR_CORRECTION_GAINS` (`G_ref = sqrt(G_even · G_odd)`) |
 | Manual gains | User's applied gains |
-| Manual CCT / tint | Applied gains (API 36+ `COLOR_CORRECTION_MODE_CCT`) or target `XYZ_white` via `3.1`'s endpoint-interpolated transform (never scene `SENSOR_NEUTRAL_COLOR_POINT`) |
+| Manual CCT / tint | Applied gains (API 36+ `COLOR_CORRECTION_MODE_CCT`) or target `XYZ_white` via `3.1`'s DNG-interpolated transform (never scene `SENSOR_NEUTRAL_COLOR_POINT`) |
 | Desktop DNG | `AsShotNeutral` (note: `DngCreator` always writes `SENSOR_NEUTRAL_COLOR_POINT`) |
 | Missing / invalid | Never silently unity `(1, 1, 1)`. Video retains last valid WB + transform; photo fails or preserves RAW |
 

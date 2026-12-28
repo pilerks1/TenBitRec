@@ -34,6 +34,7 @@ Planned:
 | [plan/raw/frame-contract.md](plan/raw/frame-contract.md) | RAW mode: the engine's input contract, capture sets, crop geometry, output sizes and resampling, JNI packing |
 | [plan/raw/native-code.md](plan/raw/native-code.md) | RAW mode: native toolchain, flags, CMake, Vulkan, Slang and JNI rules |
 | [plan/raw/color.md](plan/raw/color.md) | RAW mode: color architecture, Day-1 baseline stage map (BT.709, no denoise, neutral clamp, hard clip), and core invariants |
+| [plan/raw/color-math.md](plan/raw/color-math.md) | RAW mode: Day-1 shader math, `fp16`/`R16F`-first precision matrix, workgroup/LDS tiling, `RAW10`/`12`/`14`/`RAW_SENSOR` unpacking, MHC, and CPU-folded `3.1` matrix |
 | [plan/raw/color-output.md](plan/raw/color-output.md) | RAW mode: color output: Y'CbCr conversion, range, chroma location, dither, color tags, HDR photos |
 | [plan/raw/color-long-term.md](plan/raw/color-long-term.md) | RAW mode: color algorithm catalog — deferred Day-1 upgrades and long-term systems (denoise, highlights, demosaic, curves, App AE/WB, ACES/AgX) |
 | [plan/raw/temporal-denoise.md](plan/raw/temporal-denoise.md) | RAW mode: future Stage `1.4` temporal denoise and alignment for photo bursts and video MCTF |

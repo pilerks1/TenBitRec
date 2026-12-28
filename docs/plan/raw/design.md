@@ -26,7 +26,7 @@ The first version is simple: one frame per photo, one RAW stream, a few shaders.
 | --- | --- | --- |
 | Capture | One capture request per frame in the set, with the preview and RAW targets (`CONTROL_CAPTURE_INTENT_STILL_CAPTURE`); one frame in the first version | The repeating request gains the RAW target until recording stops |
 | Frames | A set, developed as one job | One RAW stream, 3–4 frames in flight |
-| Develop | The photo graph: each pass a separate, tiled dispatch; heavier algorithms allowed | The same pass functions fused into as few dispatches as practical, at least two in the first version (benchmarking 2- vs. 3-dispatch layouts; see [passes.md](passes.md#kernels)) |
+| Develop | The photo graph: two tiled dispatches in the first version (RAW → mosaic, mosaic → output; see [passes.md](passes.md#kernels)); heavier algorithms allowed, as added dispatches | The same pass functions fused into as few dispatches as practical, at least two in the first version (benchmarking 2- vs. 3-dispatch layouts; see [passes.md](passes.md#kernels)) |
 | Y'CbCr conversion | Always the engine's | The engine's (encoder tier 1, copy tier) or the encoder's (RGB tiers) |
 | Encoder | Hardware HEIC | Hardware HEVC Main10 first; APV and AV1 where reported |
 | Encoder input tiers | 1 and 4 ([encoding.md](encoding.md#encoder-input-tiers)) | 1–4 |
@@ -48,7 +48,7 @@ Both use the same session, RAW stream, frame loop, frame contract, pass function
 | EXIF block | Built by the app in Kotlin, to spec |
 | Hand-off | One finished frame: Y'CbCr 4:2:0 (NV12 for 8-bit, P010 for 10-bit) converted by the engine, or, for video in the RGB encoder tiers, an R'G'B' buffer the encoder converts; plus its color description. It reaches the encoder through the most efficient encoder input tier the device passed, with a copy fallback ([encoding.md](encoding.md#encoder-input-tiers)) |
 | GPU | Vulkan compute, with a fragment output stage where encoder buffers need it |
-| Shaders | Slang, compiled to SPIR-V at build time. Each pass is a function in a Slang module, written once; photos run the passes as separate tiled dispatches, video runs them fused ([passes.md](passes.md)) |
+| Shaders | Slang, compiled to SPIR-V at build time. Each pass is a function in a Slang module, written once; photos run them composed into two tiled dispatches in the first version, video runs them fused ([passes.md](passes.md)) |
 | Extensibility | A pass declares its image types, scale, frame count and backend, so a new algorithm is a new pass ([passes.md](passes.md)) |
 | Linear range | Signed floating point through `4.1` (no unconditional clamp at `1.0` in `1.1`–`3.1`; `s_exp` folded into `3.1`; Day-1 baseline uses neutral clamp in `1.8`, neg. pull-in + hard clip in `4.1`, and pure BT.709 encode in `5.1`; see [color.md](color.md)) |
 | Camera API in RAW mode | Camera2 only. No CameraX. One session serves photo and video |
@@ -151,7 +151,7 @@ Camera and recording device checks are in [camera-session.md](camera-session.md)
 
 Photo first. Every milestone builds the shared structure (session shape, capture sets, frame loop with queue depth, frame slots, the pass interface with auxiliary buffer slots, `RawSettings`, and tier ladders) rather than photo-only shortcuts, so video and future shaders add implementations, not rework. Day-1 color scope is defined once in [color.md](color.md); deferred algorithm choices stay in [color-long-term.md](color-long-term.md).
 
-1. **Minimal desktop slice (M1).** Harness: Bayer DNG → minimal Day-1 photo baseline (`1.1` normalize, `1.3` clip flag, `1.5` bilinear LSC, `1.6` WB, `1.8` neutral clamp, `2.1` MHC, `3.1` DNG matrix + `s_exp`, `4.1` neg. pull-in + hard clip, `5.1` BT.709 OETF) → 16-bit PNG. Passes are Slang functions behind the pass interface from the start, with the DNG passed as a capture set of one. Proves the frame contract, pass graph, Slang build, and curve parity.
+1. **Minimal desktop slice (M1).** Harness: Bayer DNG → minimal Day-1 photo baseline (`1.1` normalize, `1.3` mask hook kept unused, `1.5–1.6` folded bilinear LSC+WB, `1.8` neutral clamp, `2.1` MHC, `3.1` DNG matrix + `s_exp`, `4.1` neg. pull-in + hard clip, `5.1` BT.709 OETF) → 16-bit PNG. Passes are Slang functions behind the pass interface from the start (composed as Dispatch A/B in [color-math.md](color-math.md)), with the DNG passed as a capture set of one. Proves the frame contract, pass graph, Slang build, and curve parity.
 2. **Device feasibility spike (M2).** Run on both S24 variants before investing in full Android engine integration:
    - Probe HEIC and HEVC Main10 encoder capabilities and actual container/bitstream bytes (`colr`, VUI, bit depth via fine 10-bit ramps, chroma siting, BT.709 gallery display, and Apple Log unspecified-transfer/limited-range checks; see [compatibility-encoders.md](compatibility-encoders.md#14-encode-probe)). Exynos is the main risk.
    - A small debug-only Camera2 check (deleted when M4 replaces it): preview + RAW photo + 10-minute preview + RAW 30 fps stream, logging drops, spacing, thermals, and actual RAW metadata (neutral/gains, BL/WL, shading map, `SENSOR_GREEN_SPLIT`, hot-pixel map, packed RAW effective codes, center vs. corner noise).
