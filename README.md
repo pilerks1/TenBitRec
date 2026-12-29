@@ -82,6 +82,31 @@ None (help me find some)
 
 Software defined, GPU shader accelerated custom image processing pipeline (using Camera2)
 
+# Desktop RAW App
+
+The [desktop](desktop) folder holds a small Windows app that runs the start of the RAW pipeline: a C++/Vulkan engine with Slang shaders, in [app/src/main/cpp/engine](app/src/main/cpp/engine). It turns Bayer DNGs, from a connected phone or from the PC, into 16-bit PNGs, one at a time or a whole folder. It is separate from the Android app and not part of its download. Use it to try your own image processing shaders on real RAW photos.
+
+You need Windows, a GPU with a current Vulkan driver, and:
+
+* CMake from the Android SDK (Android Studio, SDK Manager, SDK Tools)
+* the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), which includes the Slang compiler
+* [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the UCRT x86_64 build. Set `LLVM_MINGW_ROOT` to its folder unless you install it with `winget install MartinStorsjo.LLVM-MinGW.UCRT --version 23.1.8-20261215`
+
+Use the versions listed in [gradle/libs.versions.toml](gradle/libs.versions.toml). Then build from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\build.ps1
+```
+
+Start `desktop\build\desktop-release\harness.exe`, open one or more DNGs or a folder of them, choose an output folder if you want one, and press Process. A phone connected by USB and set to transfer files appears under This PC. The DNGs must hold Bayer data: some camera apps save DNGs that are already demosaiced, and those are refused. The same from a terminal, where `--phone` needs USB debugging:
+
+```powershell
+.\desktop\build\desktop-release\harness.exe C:\Photos --out C:\Developed
+.\desktop\build\desktop-release\harness.exe --phone DCIM/Camera --out C:\Developed
+```
+
+To change the processing, edit the `.slang` files in [app/src/main/cpp/engine/shaders](app/src/main/cpp/engine/shaders) and build again. [docs/engine.md](docs/engine.md) explains what each shader does, how to add one, and which DNGs work.
+
 # Development
 
 See [app structure](docs/app-structure.md) for the package map, naming rules, debug testbed launch command, and the index of camera pipeline docs. Build/lint and manual validation guidance is in [AGENTS.md](AGENTS.md).

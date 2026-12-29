@@ -16,16 +16,16 @@ Today `RecordingStorageManager` serves only CameraX video: for the default folde
 
 ## Encoder input tiers
 
-How the developed image reaches the encoder, ranked by efficiency. The compatibility probe tests each tier per encoder: HEIC for photos; HEVC Main10, APV and AV1 for video, where reported ([compatibility-encoders.md](compatibility-encoders.md#16-input-and-encoder-input-tiers)). The app uses the most efficient tier that passed for that encoder, with the copy tier as the baseline pixel-transport fallback (subject to required output validation for color tags, bit depth, and range). Using a lower tier because a higher one failed its probe is an internal choice shown in the compatibility report, not a user setting.
+How the developed image reaches the encoder, ranked by efficiency. The compatibility report tests each tier per encoder, without the camera: HEIC for photos; HEVC Main10, APV and AV1 for video, where reported ([compatibility-encoders.md](compatibility-encoders.md#zero-copy-output)). The app uses the most efficient tier that passed for that encoder, with the copy tier as the baseline pixel-transport fallback (subject to required output validation for color tags, bit depth, and range). Using a lower tier because a higher one failed its test is an internal choice shown in the compatibility report, not a user setting.
 
 The copy costs about 10 ms and one extra full-size buffer per 12 MP photo, small next to developing and encoding. It matters at 50 MP (a ~150 MB second buffer) and for video (1.5 GB/s of copying at 4K60 P010).
 
 | Rank | Tier | How | Y'CbCr conversion | Copies | Gate |
 | --- | --- | --- | --- | --- | --- |
-| 1 | YUV hardware buffer | The engine writes P010 or NV12 straight into a two-plane hardware buffer the encoder takes: one dequeued from an `ImageWriter` on the encoder's input surface (`ImageWriter.Builder`, API 33+, with a YUV hardware buffer format), or one from the engine's own ring queued with the block model (`CONFIGURE_FLAG_USE_BLOCK_MODEL`, `QueueRequest.setHardwareBuffer`). | Engine | None | Probe: Vulkan imports the buffer and writes each plane (per-plane views with storage or color-attachment usage); the encoder accepts the buffer, including any vendor-compressed layout (such as UBWC) it expects; the round trip matches. Few drivers allow it. |
-| 2 | RGB via `ImageWriter` | An `ImageWriter` on the encoder's input surface (`ImageWriter.Builder`, API 33+) with `RGBA_1010102` (10-bit) or `RGBA_8888` (8-bit), GPU color-output usage and the output dataspace. The engine's final stage is a fragment pass into the imported buffer. | Encoder (vendor) | None of the app's. The vendor's conversion may run as its own GPU or 2D-engine pass, which costs bandwidth and heat. | Probe: the buffer imports as a color attachment; the round trip shows the bit depth kept and the declared matrix, range and transfer honored. |
-| 3 | RGB via block model | The same image as tier 2, in the engine's own ring of RGBA hardware buffers queued with `setHardwareBuffer`. | Encoder (vendor) | As tier 2 | Probe: the codec accepts graphic buffers in block mode; the round trip as tier 2. Used only where tier 2 fails. |
-| 4 (fallback) | Copy | `ByteBuffer` input with the row-by-row copy described in [photo-output.md](photo-output.md#heic-hardware-encoder-and-mediamuxer). | Engine | One CPU copy | Static: the encoder reports `COLOR_FormatYUVP010` (API 33+) or `COLOR_FormatYUV420Flexible`. |
+| 1 | YUV hardware buffer | The engine writes P010 or NV12 straight into a two-plane hardware buffer the encoder takes: one dequeued from an `ImageWriter` on the encoder's input surface (`ImageWriter.Builder`, API 33+, with a YUV hardware buffer format), or one from the engine's own ring queued with the block model (`CONFIGURE_FLAG_USE_BLOCK_MODEL`, `QueueRequest.setHardwareBuffer`). | Engine | None | Test: Vulkan imports the buffer and writes each plane (per-plane views with storage or color-attachment usage); the encoder accepts the buffer, including any vendor-compressed layout (such as UBWC) it expects; the round trip matches. Few drivers allow it. |
+| 2 | RGB via `ImageWriter` | An `ImageWriter` on the encoder's input surface (`ImageWriter.Builder`, API 33+) with `RGBA_1010102` (10-bit) or `RGBA_8888` (8-bit), GPU color-output usage and the output dataspace. The engine's final stage is a fragment pass into the imported buffer. | Encoder (vendor) | None of the app's. The vendor's conversion may run as its own GPU or 2D-engine pass, which costs bandwidth and heat. | Test: the buffer imports as a color attachment; the round trip shows the bit depth kept and the declared matrix, range and transfer honored. |
+| 3 | RGB via block model | The same image as tier 2, in the engine's own ring of RGBA hardware buffers queued with `setHardwareBuffer`. | Encoder (vendor) | As tier 2 | Test: the codec accepts graphic buffers in block mode; the round trip as tier 2. Used only where tier 2 fails. |
+| 4 (fallback) | Copy | `ByteBuffer` input with the row-by-row copy described in [photo-output.md](photo-output.md#heic-hardware-encoder-and-mediamuxer). | Engine | One CPU copy | Query: the encoder reports `COLOR_FormatYUVP010` (API 33+) or `COLOR_FormatYUV420Flexible`. |
 
 Rules:
 
@@ -35,7 +35,7 @@ Rules:
 - **Timestamps.** Each frame's time is set with `Image.setTimestamp` (`ImageWriter`) or `QueueRequest.setPresentationTimeUs` (block model). Nothing goes through a Vulkan swapchain.
 - **Fences.** Before the engine writes a dequeued `ImageWriter` image, it waits on `Image.getFence()`. Before the buffer is queued, the job's Vulkan fence is waited on. No public API passes either fence across, so both are CPU waits. With several frames in flight they add latency, not lost throughput.
 - **Imports.** An encoder surface cycles through a fixed set of buffers. Each is imported into Vulkan once and found again by `AHardwareBuffer_getId` (API 31+), never re-imported per frame. Below API 31 there is no stable id, so encoders use the copy tier.
-- **Round trip.** The probe encodes a known test pattern, decodes it, and compares the decoded values, not only the `colr`/VUI tags. The tags show what the encoder declared; the values show what it did (bit depth, matrix, range, transfer). A tier whose round trip fails isn't used. Tiers 2 and 3 pass within a measured tolerance, because the vendor's conversion varies in matrix, range and precision; out of tolerance, the copy tier is used.
+- **Round trip.** The report's test encodes a known test pattern, decodes it, and compares the decoded values, not only the `colr`/VUI tags. The tags show what the encoder declared; the values show what it did (bit depth, matrix, range, transfer). A tier whose round trip fails isn't used. Tiers 2 and 3 pass within a measured tolerance, because the vendor's conversion varies in matrix, range and precision; out of tolerance, the copy tier is used.
 
 ## Video: encoder, audio and muxing
 
@@ -87,12 +87,12 @@ Excluded: ProRes (no openly licensed encoder) and any software AVC, HEVC or VVC 
 
 ## Device checks
 
-On both S24 variants (photo checks are in [photo-output.md](photo-output.md#device-checks)):
+On the S24 (photo checks are in [photo-output.md](photo-output.md#device-checks)):
 
-1. Video: the encoder tier the probe chose produces the declared bit depth, matrix, range and transfer, by the round trip and by eye on an HDR display.
+1. Video: the encoder tier the round trip chose produces the declared bit depth, matrix, range and transfer, by the round trip and by eye on an HDR display.
 2. Video: A/V sync over a 10-minute recording, and power and temperature of encoder tier 2 against tier 1 and the copy tier where more than one passes (the vendor's RGB conversion isn't free).
 
-Check 1 is also measured by the compatibility report's probes ([compatibility-encoders.md](compatibility-encoders.md)).
+Check 1 is also measured by the compatibility report's round trip ([compatibility-encoders.md](compatibility-encoders.md#round-trip)).
 
 ## Licensing
 
@@ -100,7 +100,7 @@ TenBitRec is licensed under the Mozilla Public License 2.0. Any component the ap
 
 - **Patent-encumbered codecs are hardware-only.** No software AVC, HEVC or VVC encoder ever ships in the APK: a permissive code license doesn't cover the codec's patents. These codecs are used only through the phone's encoders (`MediaCodec`), which the manufacturer licenses.
 - **In the APK:** platform APIs (`MediaCodec`, `MediaMuxer`, `DngCreator`, `ImageReader`). Later third-party code must be permissive (Apache, MIT, BSD, zlib) and royalty-free. Candidates: SVT-AV1 and libaom (AV1/AVIF), libjxl (JPEG XL), libjpeg-turbo (JPEG), libpng, OpenAPV (APV). LGPL only as a separate, replaceable shared library with its notice. No GPL code.
-- **Desktop harness only (not distributed with the app):** a DNG reader (for example LibRaw, LGPL-2.1/CDDL), lodepng (zlib), Dear ImGui (MIT).
+- **Desktop harness only (not distributed with the app):** LibRaw (LGPL-2.1/CDDL), lodepng (zlib), Dear ImGui (MIT), the RenderDoc API header (MIT).
 - Third-party notices are shipped with the app for everything in the APK.
 
 This is an engineering rule of thumb, not legal advice.

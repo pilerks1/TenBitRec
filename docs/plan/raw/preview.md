@@ -50,9 +50,9 @@ Either way, the engine then draws to the screen, so it needs a swapchain that's 
 
 ## Device checks
 
-On both S24 variants (Snapdragon and Exynos):
+On the S24:
 
 1. The RAW-mode preview offers exactly the dynamic ranges whose preview + RAW session the session check accepts, and each offered one actually opens.
 2. The preview buffer's dataspace matches the chosen profile (`adb shell dumpsys SurfaceFlinger` lists each layer's dataspace), and HLG preview displays as HDR.
 
-Check 1 is also measured by the compatibility report's RAW tab ([compatibility-tab.md](compatibility-tab.md)).
+Check 1 is also measured by the compatibility report's RAW tab ([compatibility-tab.md](compatibility-tab.md#raw-sessions)), except for opening the session.

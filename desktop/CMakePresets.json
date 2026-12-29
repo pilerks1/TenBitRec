@@ -1,0 +1,33 @@
+{
+    "version": 8,
+    "configurePresets": [
+        {
+            "name": "desktop",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "toolchainFile": "${sourceDir}/cmake/llvm_mingw.cmake",
+            "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+        },
+        {
+            "name": "desktop-debug",
+            "inherits": "desktop",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "desktop-release",
+            "inherits": "desktop",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "desktop-asan",
+            "inherits": "desktop",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ENGINE_SANITIZE": "ON" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "desktop-debug", "configurePreset": "desktop-debug" },
+        { "name": "desktop-release", "configurePreset": "desktop-release" },
+        { "name": "desktop-asan", "configurePreset": "desktop-asan" }
+    ]
+}

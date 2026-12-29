@@ -1,6 +1,6 @@
 # RAW Mode: Frame Contract
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. The parts the photo baseline reads exist in the engine's `core/contract/` and are described in [../../engine.md](../../engine.md#input): CFA pattern, calibrations, analog balance, frame size, levels, neutral, shading map and grey point. The rest of this doc doesn't exist in code yet.
 
 The engine has one input contract, used the same way on the phone and on the desktop. It has two parts: what the sensor delivered (one or more frames), and what to do with it. On the phone it is built from Camera2 metadata; on the desktop it is built from a DNG's tags.
 
@@ -35,9 +35,9 @@ From the RAW image and its `TotalCaptureResult`, for every photo and every recor
 - Crop: the effective field of view as one rectangle in RAW pixel coordinates, computed by Kotlin from `SCALER_RAW_CROP_REGION` where reported (API 34+), else from `SCALER_CROP_REGION` and `CONTROL_ZOOM_RATIO`, so the output matches the preview's field of view (geometry rules below; how zoom works is in [camera-session.md](camera-session.md#zoom)). Explicitly preserve one shared **CFA phase and coordinate origin** across cropping, hot-pixel coordinates (sensor pixel array relative), lens shading (`activeWidth`/`activeHeight`), black levels, and green row parity
 - Levels: dynamic black level per CFA channel, dynamic white level (falling back to the static values). Treat `RAW_SENSOR` as the reference: establish **effective black level, white level, and saturation code** for each packed format (simple bit shifts like `1023 << 2 = 4092` vs. `4095` break exact equality tests), validate them against dark frames and saturated flat fields, and **disable any packed format whose correspondence cannot be established**. The 16-bit DNG copy of a packed frame uses the same scale
 - Lens shading map: size and 4-channel gains (requires `STATISTICS_LENS_SHADING_MAP_MODE_ON` in the photo and recording requests)
-- White balance: as-shot neutral, color correction gains and transform, the requested WB mode and CCT/tint
-- Noise profile (scale and offset per CFA channel) and green split (`SENSOR_GREEN_SPLIT`, unsigned ratio)
-- Exposure: sensitivity, post-RAW sensitivity boost (recorded for reference, not applied; see [color.md](color.md)), exposure time, frame duration, aperture, focal length, focus distance
+- White balance: as-shot neutral, color correction gains and transform, the requested WB mode and CCT/tint, and later App WB's neutral from the request tag ([../app-ae-wb.md](../app-ae-wb.md#applying))
+- Noise profile (scale and offset per CFA channel; calibrated where available, see [calibration.md](calibration.md)) and green split (`SENSOR_GREEN_SPLIT`, unsigned ratio)
+- Exposure: sensitivity, digital gain, which already includes any post-RAW boost and missing gain ([capture.md](capture.md#iso-and-digital-gain)), exposure time, frame duration, aperture, focal length, focus distance
 - Hot pixel map, where reported (requires `CaptureRequest.STATISTICS_HOT_PIXEL_MAP_MODE = true` — a `Boolean` key, gated on `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES` — with coordinates relative to the sensor pixel array)
 
 ### Crop geometry
@@ -83,11 +83,8 @@ Kotlin packs each frame's capture result (the descriptor fields it reads from th
 
 ## DNG on the desktop
 
-The phone writes DNGs with `DngCreator`; the desktop reads them with a DNG library. A field only reaches the desktop if `DngCreator` writes it. **Two confirmed `DngCreator` gaps:**
+The phone writes DNGs with `DngCreator`; the desktop app reads them with LibRaw ([../../engine.md](../../engine.md#what-a-dng-must-have)). A field only reaches the desktop if `DngCreator` writes it. **Two confirmed `DngCreator` gaps:**
 - `AsShotNeutral` is always populated from `ANDROID_SENSOR_NEUTRAL_COLOR_POINT` (no public setter to override it with TenBitRec's manual rendering neutral), so explicitly distinguish the sensor-reported neutral, TenBitRec's rendering neutral, and the effective 4-channel WB gains.
 - The 4 Bayer noise-profile pairs (`R, G_even, G_odd, B`) are collapsed into 3 DNG color-plane pairs (`R, G, B`). When developing from a DNG alone, expand `G` to both green positions.
 
 For exact phone-versus-desktop validation parity, allow the harness to load a diagnostic copy of the original packed `FrameDescriptor` alongside the DNG (filling missing fields from static DNG tags otherwise). Which other descriptor fields survive the round trip (dynamic black levels, RAW crop, shading gain map) is a device check.
-
-**Supported M1 desktop DNG subset:** 3-channel Bayer, linearized sensor values (or explicit rejection if unsupported linearization table is required), supported black/white level layouts, single- or dual-illuminant profiles, `AnalogBalance`, calibration transforms, and forward matrices. Files requiring unsupported mandatory processing opcodes are explicitly rejected instead of silently mis-developed.
-

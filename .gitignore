@@ -23,6 +23,7 @@ CMakeUserPresets.json
 /app/release/
 /release-diagnostics/
 /docs/manual
+/pictures
 
 # Signing keys and credentials: never commit
 /app/key

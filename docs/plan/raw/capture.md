@@ -2,7 +2,7 @@
 
 Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
-How RAW mode builds and submits every camera request, and what happens from a press to a finished set of frames: the one request handler, tap to meter, photo capture and recording capture. The session those requests run in, and who owns the camera, are in [camera-session.md](camera-session.md).
+How RAW mode builds and submits every camera request, and what happens from a press to a finished set of frames: the one request handler, ISO and digital gain, tap to meter, photo capture and recording capture. The session those requests run in, and who owns the camera, are in [camera-session.md](camera-session.md).
 
 ## Request handler
 
@@ -16,11 +16,12 @@ It holds one state: the current overrides, the metering regions, and whether a r
 4. The metering regions.
 5. The targets, with `STATISTICS_LENS_SHADING_MAP_MODE_ON` and `STATISTICS_HOT_PIXEL_MAP_MODE = true` (a `Boolean` key, gated on `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES`) on every request that includes RAW, and `CONTROL_CAPTURE_INTENT`.
 
-**Frame rate has one owner: the overrides.** The request handler never adds or changes a frame rate.
+**Frame rate is one value, and only the overrides carry it.** The request handler never adds or changes a frame rate. The slider is described in [kotlin-integration.md](kotlin-integration.md#frame-rate-slider).
 
-- **While recording, the chosen rate is a maximum.** A manual shutter slower than its frame interval lowers the rate to the highest listed fixed rate that fits the shutter, and a faster shutter brings the chosen rate back. The rate never goes above the chosen one. The comparison allows a small tolerance, so a shutter reported as 33.34 ms still counts as 1/30. If no listed rate is slow enough, the chosen rate is kept and the camera stretches the frames to fit the shutter.
-- `CameraControlCoordinator` holds the recording's rate apart from the user's controls and applies this rule whenever it builds overrides: slider changes, exposure handoffs and recovery alike. `CameraRequestCompiler` then sends the result as it does today: `SENSOR_FRAME_DURATION` in full manual, `CONTROL_AE_TARGET_FPS_RANGE` otherwise. If the camera doesn't list that rate as a fixed range, the listed range ending at that rate with the highest lower bound is used; if there is none, no range is sent and the camera's default applies.
-- Starting or stopping a recording doesn't touch the manual frame rate setting or `CaptureConfiguration`, so it never triggers a rebind.
+- **While framing, the rate is a maximum.** In full manual, `SENSOR_FRAME_DURATION` is the longer of 1 ÷ the rate and the shutter time. Otherwise `CONTROL_AE_TARGET_FPS_RANGE` is the listed range that ends at the rate and starts lowest, such as 15–30, so the preview and photos can use a longer shutter in dim light.
+- **While recording, the rate is fixed and locked.** In full manual, `SENSOR_FRAME_DURATION` is 1 ÷ the rate. Otherwise the range is that rate alone, such as 30–30: the camera's AE keeps the shutter within one frame and raises ISO instead.
+- **No shutter is longer than one frame while recording.** The shutter slider ends at 1 ÷ the rate. A longer manual shutter moves to that value when recording starts and stays there afterward.
+- **Changing the rate never rebinds, and starting a recording must not pause the preview.** The app rebuilds nothing. Some phones list `CONTROL_AE_TARGET_FPS_RANGE` among their session keys, where Android may reconfigure the camera when the value changes, so the session is created with the framing range as a session parameter. On a phone where the preview still pauses ([device check](camera-session.md#device-checks)), framing uses the fixed range too, and nothing changes when recording starts.
 - An exposure handoff sends a temporary frame duration and waits for a result that carries exactly that value. It reaches the camera unchanged, during a recording too, so a few frames may be spaced differently while it runs.
 
 A control change rebuilds the repeating request from this state, so a change during a recording keeps the RAW target. A photo request is built the same way and doesn't replace the repeating one.
@@ -28,6 +29,40 @@ A control change rebuilds the repeating request from this state, so a change dur
 **Before a photo or a recording start,** the coordinator sends any control change it is still holding (it normally spaces changes out by about 33 ms), and the capture is submitted only after the request handler has it. So a photo always uses the settings on screen. The shutter and record buttons are disabled during an exposure handoff, like the other controls.
 
 What is reused and what is new is in [../existing-code.md](../existing-code.md#one-backend-interface). This stays in Kotlin: the existing compiler, coordinator and result reading are Kotlin, and so are the session and `TotalCaptureResult`. Moving it to C++ would mean rewriting them for no gain, since only small settings objects are involved, never pixels.
+
+## ISO and digital gain
+
+RAW mode reuses the ISO panel's two sliders. Together they set the total ISO:
+
+```
+total ISO    = ISO slider × digital gain slider
+digital gain = total ISO ÷ rawIso(requested ISO)
+```
+
+`rawIso` is the gain really in the RAW ([calibration.md](calibration.md#missing-gain)). Dividing by it means gain the phone reports but leaves out is added exactly once.
+
+| Slider | In the CameraX video mode | In RAW mode |
+| --- | --- | --- |
+| Bottom | Sensor ISO, full range | Analog ISO: from the lowest ISO to `SENSOR_MAX_ANALOG_SENSITIVITY`, or lower where calibration finds the RAW stops following ISO sooner. The full range where no limit is known |
+| Top | Post-RAW boost, where the camera supports it | Digital gain: 1× to 8×, applied by the engine in stage `3.1`. Always present, because it needs no camera support |
+
+- **Full manual:** both sliders are manual, as today.
+- **The camera's AE:** AE picks one total for the preview, its ISO × its post-RAW boost ÷ 100. The sliders show that total split: analog ISO up to the limit, and the rest as digital gain, which can be above 8×. At a total of 1600 and a limit of 400, they show 400 and 4×.
+- **Entering manual:** the sliders start from that same split, so brightness doesn't jump. A digital gain above 8× is held until the user moves that slider.
+- **The ISP has no say in the digital gain.** `CameraRequestCompiler` sends no post-RAW boost key in RAW mode, so the gain is limited only by its slider. An exposure handoff waits only for the ISO the compiler sent.
+- **Separate from the CameraX video mode:** its ISO and boost never carry over to RAW mode, or back ([design.md](design.md#raw-settings)).
+- **Every frame carries its own gain.** The digital gain travels as a tag on the capture request and is read back with that frame's result, so in a recording a change lands on the right frame.
+- **EXIF ISO** in the HEIC is the total ISO.
+
+**The preview** is made by the ISP, so the engine's gain doesn't reach it. A request has one ISO for the preview and the RAW stream together, and Android makes all of it analog up to the limit. That decides how manual exposure and App AE show the digital gain:
+
+- **ISO slider at the limit:** the compiler requests the total ISO, analog × digital, up to the camera's highest ISO. The ISP shows the full brightness. The RAW stays at the analog limit, and the engine adds the digital gain. On a phone whose RAW does include the extra gain, `rawIso` says so and the engine adds only what is missing.
+- **ISO slider below the limit:** the compiler requests the slider's ISO, because a higher one would raise the RAW's analog gain and clip highlights the user chose to keep.
+- **Gain the ISO doesn't carry** goes to `CONTROL_POST_RAW_SENSITIVITY_BOOST` where the camera has a range for it. Android applies that key only to processed outputs, never to RAW. What is left makes the preview darker than the photo, until the GPU preview exists ([preview.md](preview.md#gpu-preview-later)).
+
+## Processing controls
+
+The Camera2 mode settings (`Camera2Settings`) are sent as the user chose them. Sharpening and noise reduction change only the preview. With Shading Correction off, Android reports a shading map of all ones, so photos and video get no shading correction either.
 
 ## Tap to meter
 
@@ -51,13 +86,13 @@ A photo is a capture set ([frame-contract.md](frame-contract.md#captureset-per-p
 
 **The shutter doesn't wait for auto exposure to settle.** A photo is taken at once, whatever the AE state (searching, converged, flash required or not reported). No precapture sequence and no flash are used.
 
-The frame comes from one pipeline depth after the press (typically one to a few frames). Outside a recording there is no continuous RAW stream (future custom App AE/WB before pressing the shutter will need periodic RAW metering frames, continuous RAW, or processed preview stats; see [color-long-term.md](color-long-term.md#app-ae)).
+The frame comes from one pipeline depth after the press (typically one to a few frames). Outside a recording there is no continuous RAW stream (App AE and App WB later add periodic RAW metering frames; see [../app-ae-wb.md](../app-ae-wb.md#raw-mode)).
 
 A photo during a recording is a later opportunistic feature ([design.md](design.md#photo-and-video)).
 
 ## Recording capture
 
-1. Starting a recording switches the request handler to its recording state, so the repeating request targets the preview and the RAW stream at the chosen frame rate. Exposure follows the user's settings, as in the CameraX video mode.
+1. Starting a recording switches the request handler to its recording state, so the repeating request targets the preview and the RAW stream at the fixed frame rate ([Request handler](#request-handler)). Exposure otherwise follows the user's settings, as in the CameraX video mode. With Wait For Exposure on ([setting](kotlin-integration.md#settings-page)), the file begins with the first frame whose result shows the recording's request and an exposure no longer than one frame, so AE's move from a longer shutter isn't recorded. If none arrives within 1 second, the file begins anyway. With it off, the file begins with the first frame of the recording's request. The preview runs on in both cases.
 2. Every frame's image and packed result are paired in the native frame loop exactly as for a photo, at depth 3–4 with frame slots ([engine.md](engine.md#structure)).
 3. When every frame slot is in use, the frame loop drops and counts the newest frame, so the camera never stalls ([engine.md](engine.md#capture-input)).
 4. Each frame reaches the encoder with its sensor timestamp ([encoding.md](encoding.md#video-encoder-audio-and-muxing)).

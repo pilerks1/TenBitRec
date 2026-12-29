@@ -2,7 +2,7 @@
 
 Status: current.
 
-TenBitRec is one Android module. Kotlin sources start at `app/src/main/java/com/pilerks1/tenbitrec/` (abbreviated below) with three package roots: `ui`, `camera`, and `data`. CameraX owns preview and recording, and a Camera2 layer, independent of CameraX, describes the hardware and compiles manual-control requests that CameraX submits through Camera2 interop. A RAW mode, where the app owns Camera2 directly and captures both photos and video through a C++/Vulkan engine, is planned (see [plan/raw/design.md](plan/raw/design.md)).
+TenBitRec is one Android module. Kotlin sources start at `app/src/main/java/com/pilerks1/tenbitrec/` (abbreviated below) with three package roots: `ui`, `camera`, and `data`. CameraX owns preview and recording, and a Camera2 layer, independent of CameraX, describes the hardware and compiles manual-control requests that CameraX submits through Camera2 interop. A RAW mode, where the app owns Camera2 directly and captures both photos and video through a C++/Vulkan engine, is planned (see [plan/raw/design.md](plan/raw/design.md)). The engine itself exists in `app/src/main/cpp/engine/`, and a desktop app in `desktop/` uses it; the Android app doesn't build it yet ([engine.md](engine.md)).
 
 This file holds the rules that apply whichever pipeline owns the camera.
 
@@ -16,32 +16,37 @@ Current:
 | --- | --- |
 | [app-structure.md](app-structure.md) | Source map, conventions, runtime flow, build variants, settings and compatibility policy, what the compatibility report shows today, device acceptance (this file) |
 | [camera-control.md](camera-control.md) | Camera control shared by every pipeline (layer boundary, sources of truth, request compilation and submission, exposure handoffs, results and telemetry), then the CameraX video pipeline (session flow, request backend, settings policy, device checks) |
+| [engine.md](engine.md) | The C++/Vulkan engine, its Slang shaders and the desktop app: layout, building, adding shaders, what each pass does, native build rules, supported DNGs |
 | [manual/manual.html](manual/manual.html) | The user manual for people using the app, not agents. Exempt from the doc rules in `AGENTS.md`; `manual/build.ps1` makes its PDF |
 
 Planned:
 
 | Doc | Covers |
 | --- | --- |
-| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages and `engine/`, renames, the request-backend interface and what RAW mode reuses, tone curves move to C++ |
-| [plan/compatibility-report.md](plan/compatibility-report.md) | The report's plan: tabs, kinds of entries, the probe, where the code goes, the shared Camera2 tab, CameraX probes, manual checks, order of work |
+| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages, renames, the request-backend interface and what RAW mode reuses |
+| [plan/app-ae-wb.md](plan/app-ae-wb.md) | The app's own auto exposure and white balance for both modes: statistics, measuring in each mode, the shared Kotlin decisions, applying, availability |
+| [plan/compatibility-report.md](plan/compatibility-report.md) | The report's plan: kinds of entries, when they run, where the code goes, device, display, shared camera and CameraX entries, manual checks, order of work |
+| [plan/compatibility-camera-probe.md](plan/compatibility-camera-probe.md) | The report's later checks that open the camera: RAW capture, zero-copy input on live buffers, sustained RAW stream, throughput, CameraX resolution and bitrate |
 | [plan/raw/design.md](plan/raw/design.md) | RAW mode (Camera2 full ownership, photo and video): high-level design, decisions, settings, timelines, device support, milestones |
 | [plan/raw/kotlin-integration.md](plan/raw/kotlin-integration.md) | RAW mode: Kotlin packages, frame loop ownership, the engine wrapper, background completion, aspect and resolution controls, `RawCaptureController` |
 | [plan/raw/camera-session.md](plan/raw/camera-session.md) | RAW mode: camera ownership and mode switching, the Camera2 session, the RAW stream, camera 0, resolution, zoom, rotation |
-| [plan/raw/capture.md](plan/raw/capture.md) | RAW mode: the one request handler, frame rate ownership, tap to meter, photo and recording capture |
+| [plan/raw/capture.md](plan/raw/capture.md) | RAW mode: the one request handler, frame rate ownership, ISO and digital gain, tap to meter, photo and recording capture |
 | [plan/raw/preview.md](plan/raw/preview.md) | RAW mode: the live preview (ISP first, GPU later) |
-| [plan/raw/engine.md](plan/raw/engine.md) | RAW mode: the C++/Vulkan engine, input tiers, structure, output, job queue, desktop harness |
+| [plan/raw/engine.md](plan/raw/engine.md) | RAW mode: what the engine gains for the phone: frame loop, input tiers, output, job queue; desktop harness additions |
 | [plan/raw/passes.md](plan/raw/passes.md) | RAW mode: the shader architecture: pass interface, stages, photo and video kernels, adding shaders |
 | [plan/raw/frame-contract.md](plan/raw/frame-contract.md) | RAW mode: the engine's input contract, capture sets, crop geometry, output sizes and resampling, JNI packing |
-| [plan/raw/native-code.md](plan/raw/native-code.md) | RAW mode: native toolchain, flags, CMake, Vulkan, Slang and JNI rules |
+| [plan/raw/native-code.md](plan/raw/native-code.md) | RAW mode: the engine in the Android build: NDK, Android flags, sanitizers, JNI and Kotlin rules |
+| [plan/raw/calibration.md](plan/raw/calibration.md) | RAW mode: measuring each camera's real gain, noise, dynamic range, black and white levels: the automatic gain check, the guided calibration, where the results are used |
 | [plan/raw/color.md](plan/raw/color.md) | RAW mode: color architecture, Day-1 baseline stage map (BT.709, no denoise, neutral clamp, hard clip), and core invariants |
-| [plan/raw/color-math.md](plan/raw/color-math.md) | RAW mode: Day-1 shader math, `fp16`/`R16F`-first precision matrix, workgroup/LDS tiling, `RAW10`/`12`/`14`/`RAW_SENSOR` unpacking, MHC, and CPU-folded `3.1` matrix |
+| [plan/raw/color-math.md](plan/raw/color-math.md) | RAW mode: shader math still to come: packed RAW unpacking, Android's shading map, precision, `6.1` output, layouts to benchmark |
 | [plan/raw/color-output.md](plan/raw/color-output.md) | RAW mode: color output: Y'CbCr conversion, range, chroma location, dither, color tags, HDR photos |
-| [plan/raw/color-long-term.md](plan/raw/color-long-term.md) | RAW mode: color algorithm catalog — deferred Day-1 upgrades and long-term systems (denoise, highlights, demosaic, curves, App AE/WB, ACES/AgX) |
+| [plan/raw/color-long-term.md](plan/raw/color-long-term.md) | RAW mode: color algorithm catalog — deferred Day-1 upgrades and long-term systems (denoise, highlights, demosaic, curves, ACES/AgX) |
 | [plan/raw/temporal-denoise.md](plan/raw/temporal-denoise.md) | RAW mode: future Stage `1.4` temporal denoise and alignment for photo bursts and video MCTF |
 | [plan/raw/encoding.md](plan/raw/encoding.md) | RAW mode: hand-off to encoding, storage, encoder input tiers, video encoding, audio and muxing, licensing |
 | [plan/raw/photo-output.md](plan/raw/photo-output.md) | RAW mode: photo files: HEIC, DNG, EXIF, formats beyond 10 bits |
-| [plan/raw/compatibility-tab.md](plan/raw/compatibility-tab.md) | RAW mode: the compatibility report's RAW tab, tables 1–10: camera and capture |
-| [plan/raw/compatibility-encoders.md](plan/raw/compatibility-encoders.md) | RAW mode: the compatibility report's RAW tab, tables 11–17: GPU engine, memory, encoders, tiers, video capture |
+| [plan/raw/compatibility-tab.md](plan/raw/compatibility-tab.md) | RAW mode: the compatibility report's RAW tab: support summary, RAW formats and sessions, sensor, color, lens, capture keys |
+| [plan/raw/compatibility-gpu.md](plan/raw/compatibility-gpu.md) | RAW mode: the compatibility report's RAW tab: GPU, memory, zero-copy input |
+| [plan/raw/compatibility-encoders.md](plan/raw/compatibility-encoders.md) | RAW mode: the compatibility report's RAW tab: encoders, output validation, zero-copy output, video capture |
 
 Update the doc that owns an area when you move files or change its ownership, flow, or rules. Rules that apply to more than one pipeline live in this file or the shared sections of `camera-control.md` only; pipeline docs and sections refer to them and do not repeat them. Docs in `docs/` and `docs/plan/` target 5-20 KB each (see `AGENTS.md`).
 
@@ -75,6 +80,8 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Telemetry sampling, aggregation, thermal, models | `data/telemetry/` |
 | Compatibility scanning, persisted reports, settings filter lookups, and suggestions for rejected settings | `data/compatibility/` |
 | Issue records, causes, formatting, persistence, crash handling | `data/diagnostics/` |
+| RAW engine and shaders (not built into the Android app yet; folders in [engine.md](engine.md#layout)) | `app/src/main/cpp/engine/` |
+| Desktop app (never in the Android app) | `desktop/` (repository root) |
 
 ### Grouping conventions
 
@@ -130,7 +137,7 @@ Launch a fresh process when changing the flag. The testbed shows layout only. Va
 
 ## Compatibility report
 
-What the compatibility screen reports today. The planned tabs, entries and probes are in [plan/compatibility-report.md](plan/compatibility-report.md). When a pipeline doc adds a device requirement or device check, add its report entry here, or to the plan if the pipeline is planned, in the same change.
+What the compatibility screen reports today. The planned entries, tests and camera probe are in [plan/compatibility-report.md](plan/compatibility-report.md). When a pipeline doc adds a device requirement or device check, add its report entry here, or to the plan if the pipeline is planned, in the same change.
 
 - **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `CompatibilityRepository` (the one shared report and its state, one scan at a time, created by `TenBitRecApplication`), `CompatibilityFilter` (lookups for settings), `Camera2ReportCollector` (Camera2 tables), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen`, `CompatibilityScanProgress` (shared progress and the required-scan dialog), and `CompatibilityViewModel`. `ui/camera/state/CompatibilityRules.kt` applies the filter to the camera settings.
 - **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key and times; the screen shows neither. Raise `SCAN_RULES_VERSION` in `CompatibilityScanner` when changed scan code could give the same phone different results or table text.
@@ -153,4 +160,4 @@ What the compatibility screen reports today. The planned tabs, entries and probe
 
 ## Physical-device acceptance
 
-Desktop builds and lint cannot show whether a device honors the requested modes. Each pipeline doc lists its device checks; run them on the Samsung S24 / Android 17, on both the Snapdragon and Exynos variants where the pipeline depends on the GPU or ISP.
+Desktop builds and lint cannot show whether a device honors the requested modes. Each pipeline doc lists its device checks; run them on the Samsung S24 / Android 17.

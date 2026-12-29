@@ -6,7 +6,7 @@ Both multi-frame photo burst merging (HDR+ style) and video temporal noise reduc
 
 ## Why Stage `1.4`
 
-- Variance follows `SENSOR_NOISE_PROFILE` (`S · x + O`) without LSC or WB scaling, giving exact motion-rejection and Wiener thresholds.
+- Variance follows the noise profile (`S · x + O`; calibrated where available, else `SENSOR_NOISE_PROFILE`; see [calibration.md](calibration.md)) without LSC or WB scaling, giving exact motion-rejection and Wiener thresholds.
 - Signed shadows (`< 0`) stay intact, so zero-mean read noise averages out without positive shadow tint bias.
 - Merging happens before `2.1` demosaic turns independent noise into correlated colored blotches.
 - `1.2` hot-pixel repair runs **per frame before alignment**, preventing shifted hot pixels from smearing across tiles or ringing inside DFT tiles.
@@ -16,7 +16,7 @@ Both multi-frame photo burst merging (HDR+ style) and video temporal noise reduc
 
 - **CFA-phase-safe alignment & warping:** align on an averaged half-res luma proxy — `(Gr + Gb) / 2` or box-summed 2×2 quad luma (~2× better SNR in the dark than 4 separate planes) — then warp each of the **4 Bayer sub-planes (`R, Gr, Gb, B`) independently** in half-res space (`2040×1530` at 12 MP) so odd shifts never swap colors.
 - **No pre-blur on merged pixels:** if applying a tiny Gaussian pre-blur so block matching doesn't chase shot noise, apply it **only to the alignment proxy**, never to pixels being merged.
-- **Exposure-ratio brightness & variance scaling:** when scaling a frame by exposure ratio `r = (exp_ref · iso_ref) / (exp_i · iso_i)`, scale its noise variance by **`r²`** (not `r`).
+- **Exposure-ratio brightness & variance scaling:** when scaling a frame by exposure ratio `r = (exp_ref · iso_ref) / (exp_i · iso_i)`, scale its noise variance by **`r²`** (not `r`). `iso` is the gain actually in the RAW, `rawIso` in [calibration.md](calibration.md#missing-gain), not the reported ISO.
 - **Clipped-pixel isolation (`1.3` mask):** never warp saturated pixels into unclipped regions (or vice versa); carry saturation validity across the warp.
 
 ## Alignment ladder (fast → high quality)
@@ -84,7 +84,7 @@ Winning mobile combination: **OIS-aware gyro + rolling-shutter pre-warp** → **
 
 ## Camera2 metadata supporting TNR & alignment
 
-**Already in plan ([compatibility-tab.md](compatibility-tab.md)):** `SENSOR_NOISE_PROFILE`, `SENSOR_EXPOSURE_TIME`, `SENSOR_SENSITIVITY`, `SENSOR_MAX_ANALOG_SENSITIVITY`, `SENSOR_DYNAMIC_BLACK_LEVEL`, `SENSOR_DYNAMIC_WHITE_LEVEL`, `SENSOR_ROLLING_SHUTTER_SKEW`, `SENSOR_TIMESTAMP`, `SENSOR_FRAME_DURATION`, `LENS_INTRINSIC_CALIBRATION`, `LENS_DISTORTION`, `LENS_POSE_ROTATION`, `LENS_POSE_TRANSLATION`, `LENS_FOCUS_DISTANCE`, `LENS_STATE`, `LENS_OPTICAL_STABILIZATION_MODE`, `STATISTICS_LENS_SHADING_CORRECTION_MAP`, `STATISTICS_HOT_PIXEL_MAP`, `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID`, `SENSOR_PIXEL_MODE`, `SCALER_RAW_CROP_REGION`, `SCALER_CROP_REGION`, `CONTROL_ZOOM_RATIO`, `CONTROL_POST_RAW_SENSITIVITY_BOOST` (sanity check only; never applied).
+**Already in plan ([compatibility-tab.md](compatibility-tab.md)):** `SENSOR_NOISE_PROFILE`, `SENSOR_EXPOSURE_TIME`, `SENSOR_SENSITIVITY`, `SENSOR_MAX_ANALOG_SENSITIVITY`, `SENSOR_DYNAMIC_BLACK_LEVEL`, `SENSOR_DYNAMIC_WHITE_LEVEL`, `SENSOR_ROLLING_SHUTTER_SKEW`, `SENSOR_TIMESTAMP`, `SENSOR_FRAME_DURATION`, `LENS_INTRINSIC_CALIBRATION`, `LENS_DISTORTION`, `LENS_POSE_ROTATION`, `LENS_POSE_TRANSLATION`, `LENS_FOCUS_DISTANCE`, `LENS_STATE`, `LENS_OPTICAL_STABILIZATION_MODE`, `STATISTICS_LENS_SHADING_CORRECTION_MAP`, `STATISTICS_HOT_PIXEL_MAP`, `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID`, `SENSOR_PIXEL_MODE`, `SCALER_RAW_CROP_REGION`, `SCALER_CROP_REGION`, `CONTROL_ZOOM_RATIO`, `CONTROL_POST_RAW_SENSITIVITY_BOOST` (never in the RAW, so never in the exposure ratio).
 
 **Check / add later to `SensorProfile` / `FrameDescriptor`:**
 - `STATISTICS_OIS_DATA_MODE` (`ON`) + `STATISTICS_OIS_SAMPLES` (API 28+; gate on `STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES`): physical mid-frame lens shift to cancel OIS against gyro.

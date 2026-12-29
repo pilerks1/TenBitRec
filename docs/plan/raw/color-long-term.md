@@ -1,8 +1,8 @@
 # RAW Mode: Color Algorithm Catalog & Long-Term Work
 
-Status: planned, not implemented. Nothing in this doc exists in code yet.
+Status: planned, not implemented. The "Day 1" choices named here exist and are described in [../../engine.md](../../engine.md); nothing else in this doc exists in code yet.
 
-The lossless record of every color algorithm choice for RAW mode — both the **deferred single-frame upgrades** moved out of Day 1 ([color.md](color.md)) and the **longer-term features**. Day-1 implementation formulas and shader code live in [color-math.md](color-math.md). Every item plugs into the pass interface in [passes.md](passes.md). Clean-room implementations only (no GPL code).
+The lossless record of every color algorithm choice for RAW mode — both the **deferred single-frame upgrades** moved out of Day 1 ([color.md](color.md)) and the **longer-term features**. Shader math for the phone and output stages is in [color-math.md](color-math.md). Every item plugs into the pass interface in [passes.md](passes.md). Clean-room implementations only (no GPL code).
 
 ## Deferred Day-1 & single-frame upgrades
 
@@ -15,8 +15,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 - **Video use:** fast local check; verify cost on device.
 
 ### `1.3` Saturation mask & confidence ramp
-- **Day 1:** simple clipped flag carried in the auxiliary buffer slot.
-- **Upgrade:** smooth `smoothstep(t_start, t_full, v_norm)` ramp (`0` = valid, `1` = clipped; starting defaults `0.985` / `0.999`, calibrated on M2 flat fields) paired with spatially varying post-LSC/WB clip ceiling `C_c(x, y) = L_c(x, y) · g_c`.
+- **Choice:** smooth `smoothstep(t_start, t_full, v_norm)` ramp (`0` = valid, `1` = clipped; starting defaults `0.985` / `0.999`, calibrated on M2 flat fields) paired with spatially varying post-LSC/WB clip ceiling `C_c(x, y) = L_c(x, y) · g_c`.
 - **Note:** packed `RAW10`/`RAW12` effective black/white/saturation codes must be validated against `RAW_SENSOR` (disable any packed format whose correspondence can't be established; never guess bit shifts).
 
 ### `1.4` Raw denoise *(pre-LSC, pre-WB)*
@@ -45,13 +44,8 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 - **`2.1` Upgrades:** **RCD standalone** (clean-room, low false color/maze), **VNG4 + RCD hybrid** (`SENSOR_NOISE_PROFILE`-driven threshold scaled by `L_c · g_c` and attenuated for `1.4` denoise strength, plus optional slider), and optional **ML / joint denoise-demosaic**.
 - **`2.2` False-color suppression** *(deferred from Day 1)*: blend `R−G` and `B−G` toward their 3×3 medians (leaving `G` untouched) gated by *both* high-frequency green contrast and low surrounding chroma (suppresses B&W zipper/branch fringes while preserving small red LEDs / saturated text). Pair later with a wider low-res `R−G`/`B−G` chroma denoise pass for high-ISO photos.
 
-### `3.1` Adobe DNG CST nuances *(details for the math plan)*
-- Dual-illuminant interpolation per **Adobe DNG 1.6 Ch. 6**: interpolate `CameraCalibration1/2` (`CC`), `ColorMatrix1/2` (`CM`), and `ForwardMatrix1/2` (`FM`) **individually** linearly in inverse CCT `1/T` (never interpolate combined `AB · CC · CM`).
-- **Robertson** CCT/tint estimation (not McCamy); map all DNG/EXIF `LightSource` enum codes; guard `T1 == T2`, iteration caps, and singular matrices.
-- Prefer **`ForwardMatrix1/2`** (single FM allowed per DNG SDK; per-row normalize `FM_i · (1,1,1) = XYZ_D50`), computing `ReferenceNeutral = inv(AB · CC) · N`, `D = diag(1 / ReferenceNeutral)`, and `CameraToXYZ_D50 = FM · D · inv(AB · CC)`. Fallback to `ColorMatrix` (`XYZtoCamera = AB · CC · CM`), normalizing **both** `CameraToXYZ` and `XYZ_scene_white` by `whiteY`.
-- **Bradford** chromatic adaptation: **D50 → D65** (or D60 for `ACEScg`) on the `ForwardMatrix` path; **`XYZ_scene_white → D65`** (or D60) on the `ColorMatrix` fallback path (which outputs `XYZ_scene_white`, not D50).
-- Carry real `AnalogBalance` and verify calibration signatures on external desktop DNGs; `CalibrationTransform` defaults to identity; single-illuminant uses illuminant 1 directly.
-- Fold in `s_exp` and compensate `inverse(G_wb)` on both paths.
+### `3.1` DNG color transform
+- The dual-illuminant transform exists for BT.709 ([../../engine.md](../../engine.md#cpu-math-once-per-photo)). Still to come: verifying the camera calibration's signature against the profile's on external DNGs, tint, and `XYZ_D60` as the adaptation target for `ACEScg`.
 
 ### `4.1` Tone map / DRT & `5.1` Encoding curves
 - **Day 1 (`4.1` + `5.1`):** negative gamut pull-in (luminance-preserving desaturation using output primaries' luminance weights; `Y ≤ 0 → 0`) + **hard clip at `1.0`** → pure **BT.709 OETF** encode.
@@ -61,7 +55,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
   - **HLG:** identity in `4.1`, BT.2100 HLG OETF in `5.1` (10-bit+ only; grey ref `0.04769326`).
   - **PQ:** identity in `4.1`, ST 2084 inverse EOTF of `PqReferenceOotf.nits(v)` + peak limiting (BT.2390 EETF with `sourcePeak = pqEncode(PqReferenceOotf.nits(s_exp))` and clamped `e1`, or hard clip) in `5.1` (10-bit+ only). Note: per-channel BT.2390 can skew bright colored hues; luminance-based compression is future work.
   - **Apple Log:** identity in `4.1` (no neg. pull-in), BT.2020 primaries, piecewise quadratic toe + `log2` with **spec cutoff `0` for `s < R0` (`-0.05641088`)** and raised black `≈ 0.1505` (10-bit+ only; manual-grading CST workflow — verify unspecified ISO transfer `2` or absent in probe, and verify limited-range transport in DaVinci Resolve).
-- **CameraX curve parity (M3):** `TonemapCurves.kt` ports all 4 curves + BT.2390 EETF to C++ independently of M1's BT.709-only shader milestone.
+- **Matching the CameraX video mode:** when a curve is added to Slang, its output is compared with the `TonemapCurves` points for the same settings ([color.md](color.md#direction)).
 - **AE grey-point headroom note:** extreme `aeGreyPoint = 0.00553` clips highlights severely on SDR/HLG/Apple Log (BT.709 hits `1.0` at `3.07%` sensor, HLG at `11.59%`, Apple Log at `36.87%`, PQ near `100%`).
 
 ## Long-term color systems
@@ -85,15 +79,8 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 - **Gamut compression:** **ACES RGC** (AP1 radial), **OkLCh clip**, or soft desaturation; **luminance-based PQ BT.2390** to eliminate per-channel hue skew.
 - **Creative / detail stages (placement TBD):** sharpening (CAS / unsharp mask), LTM, LCE, CLAHE, Richardson–Lucy deconvolution, raw anti-moiré low-pass filter, post-demosaic/CST denoise, and 3D LUTs.
 
-### App AE
-- Closed-loop Kotlin controller driving `SENSOR_EXPOSURE_TIME` and `SENSOR_SENSITIVITY` from GPU stats on a downscaled linear `3.1` buffer (**pre-`s_exp`**, or divided by `s_exp`, so switching curves never shifts metering).
-- **Metering:** center/spot/matrix protected log-average luminance (`exp(mean(log(max(Y, ε))))`), optional ETTR highlight-cap % tapped at `1.3` (pre-denoise, pre-LSC).
-- **Safety:** pair each stat with its own `FrameDescriptor` exposure (2–4 frame latency); damped steps with deadband (±0.05–0.1 EV) and max step; respect `SENSOR_FRAME_DURATION`; prefer `≤ SENSOR_MAX_ANALOG_SENSITIVITY`. Outside recording, choose periodic RAW metering frames (recommended), continuous RAW, or ISP preview stats.
-
-### App WB
-- Computed on a small downscaled linear buffer *after* `1.5` LSC (avoids vignetting color casts).
-- Candidates: **Grey World**, **Shades of Grey / Minkowski (`p = 6`)**, **Grey Edge**, and **weighted Planckian / daylight-locus voting** (discard clipped/deep shadows, constrain Duv).
-- Temporal smoothing in **mireds + Duv** (or log-gain) with deadband and scene-cut reset. Manual CCT/tint fallback where API 36+ `COLOR_CORRECTION_MODE_CCT` is absent.
+### App AE and App WB
+- Shared with the CameraX video mode: [../app-ae-wb.md](../app-ae-wb.md).
 
 ### Lens distortion & lateral chromatic aberration
 - Combined in **one linear-light warp/resample pass before `5.1`**: backward Brown–Conrady warp from optional `LENS_DISTORTION` (`[k1, k2, k3, p1, p2]`) and `LENS_INTRINSIC_CALIBRATION` (`[fx, fy, cx, cy, s]`), scaled from `PRE_CORRECTION_ACTIVE_ARRAY` to binned RAW coords and cropped to the valid inscribed rectangle (verify tags aren't zeroed on binned modes; OIS shifts `(cx, cy)`).
@@ -117,6 +104,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 | --- | --- |
 | Auto, colorimetric RAW *(test on S24)* | `SENSOR_NEUTRAL_COLOR_POINT` (optionally keeping relative `G_even`/`G_odd` from `COLOR_CORRECTION_GAINS`) |
 | Auto, ISP appearance match | Applied `COLOR_CORRECTION_GAINS` (`G_ref = sqrt(G_even · G_odd)`) |
+| App WB | The app's neutral, from the frame's request tag ([../app-ae-wb.md](../app-ae-wb.md#applying)) |
 | Manual gains | User's applied gains |
 | Manual CCT / tint | Applied gains (API 36+ `COLOR_CORRECTION_MODE_CCT`) or target `XYZ_white` via `3.1`'s DNG-interpolated transform (never scene `SENSOR_NEUTRAL_COLOR_POINT`) |
 | Desktop DNG | `AsShotNeutral` (note: `DngCreator` always writes `SENSOR_NEUTRAL_COLOR_POINT`) |
@@ -125,7 +113,6 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 ## To be specified (when each item is built)
 
 - Exact placement of optional creative/detail stages (CAS/unsharp, RL deconvolution, post-demosaic/CST denoise, LTM, LCE, CLAHE, anti-moiré).
-- Exact App AE/WB algorithm, metering weights, damping, and pre-recording metering cadence.
 - Wide working space choice (`Linear BT.2020` vs. `ACEScg`), ACES 1.3 vs. 2.0 (analytic vs. baked LUT), AgX HDR extension, gamut compression method.
 - `2.1` VNG4+RCD noise-threshold curve and optional slider range.
 - Desktop-harness validation targets (against darktable/RawTherapee with creative look disabled): grey card WB `< 1–2%`, ColorChecker daylight median `ΔE00 < 3`, tungsten `ΔE00 < 4`, dark-frame shadow neutrality, red LED/flower retention, 10-bit ramp precision.

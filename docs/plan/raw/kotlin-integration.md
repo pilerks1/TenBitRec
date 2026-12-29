@@ -10,15 +10,16 @@ Where RAW mode's Kotlin code goes and how it drives the native engine: packages,
 
 | Package | Contents |
 | --- | --- |
-| `camera/camera2/` | Unchanged role. `TonemapCurves` calls the native curve functions. Gains the capture-result packer that writes the fields the engine needs, because it is pure Camera2 metadata reading. |
-| `camera/control/` (new) | `CameraControlCoordinator`, `ExposureHandoff`, `RegionalMeteringPolicy`, the request-backend interfaces (see [../existing-code.md](../existing-code.md#one-backend-interface)), and `CameraSessionManager`, the interface both pipelines' session managers implement ([camera-session.md](camera-session.md#camera-ownership)). |
+| `camera/camera2/` | Unchanged role. Gains the capture-result packer that writes the fields the engine needs, because it is pure Camera2 metadata reading. |
+| `camera/control/` (new) | `CameraControlCoordinator`, `ExposureHandoff`, `RegionalMeteringPolicy`, the request-backend interfaces (see [../existing-code.md](../existing-code.md#one-backend-interface)), and `CameraSessionManager`, the interface both pipelines' session managers implement ([camera-session.md](camera-session.md#camera-ownership)). Later also `AppAutoExposure` and `AppAutoWhiteBalance` ([../app-ae-wb.md](../app-ae-wb.md)). |
 | `camera/camerax/` | The CameraX video mode only. |
 | `camera/direct/` (new) | The app-owned Camera2 pipeline for RAW mode: `Camera2RawSessionManager` (device, session, outputs), `Camera2RequestBackend` (the only code that builds and submits RAW-mode requests: preview, photo and recording). The RAW reader itself is native (see Frame loop). |
-| `camera/processing/` (new) | The native engine bridge: `NativeEngineLibrary` (loading), `ToneCurveFunctions` (curve JNI, used by both pipelines), `RawProcessingEngine` (engine wrapper and frame-loop control), `RawProcessingService` (foreground service), `FrameContractCodec` (packs the frame contract, capture sets and capture results into direct buffers), `RawModeSupport` (the gate), `ProcessingTierSelector` (input and encoder tiers from the probe results). No Compose or ViewModel imports; knows nothing about encoders. |
+| `camera/processing/` (new) | The native engine bridge: `NativeEngineLibrary` (loading), `RawProcessingEngine` (engine wrapper and frame-loop control), `RawProcessingService` (foreground service), `FrameContractCodec` (packs the frame contract, capture sets and capture results into direct buffers), `RawModeSupport` (the gate), `ProcessingTierSelector` (input and encoder tiers from the probe results). No Compose or ViewModel imports; knows nothing about encoders. |
 | `camera/encoding/` (new) | The hand-off consumers. Photos: `StillHeifEncoder` (drives `MediaCodec` and `MediaMuxer`), `StillDngWriter` (drives `DngCreator`), `StillExifBuilder`. Video: `RawVideoEncoder` (video encoder input and muxing) and `RawAudioRecorder` (audio capture and encoding). `RawEncoderCapabilities` describes every encoder RAW mode can use. Future encoders are siblings named by format. |
-| `camera/model/` | Gains `RawSettings.kt`, beside `RecordingSettings.kt`. `CaptureConfiguration` gains the capture mode (CameraX video or RAW) and, for RAW mode, the RAW format, RAW size and preview dynamic range, so changing any of them rebinds. |
+| `camera/model/` | Gains `RawSettings.kt`, beside `RecordingSettings.kt`. `RawCaptureConfiguration` holds what a RAW session is built from: the RAW format, RAW size and preview dynamic range. Only changing one of them rebinds. `CaptureConfiguration` stays as it is, for the CameraX video mode only. |
 | `camera/encoding/`, continued | `RawOutputCoordinator`: the process-scoped owner of unfinished photos and recordings (see below). |
 | `data/storage/` | `MediaStorageManager` (renamed from `RecordingStorageManager`) creates, publishes and deletes the files for photos and RAW recordings ([encoding.md](encoding.md#storage)). |
+| `data/calibration/` (new) | Sensor calibration results and their `Codec` ([calibration.md](calibration.md#code)). |
 | `ui/camera/state/` | New `RawCaptureController` joins the existing four controllers. |
 
 Renames of existing files that come with this work are listed in [../existing-code.md](../existing-code.md#renames-that-come-with-the-raw-mode-work). They happen in the Camera2 RAW session milestone, when the second pipeline appears.
@@ -38,7 +39,7 @@ The native engine's own layout is in [engine.md](engine.md).
 - Owns the native handle and the one dispatcher for JNI calls. The rules for both are in [native-code.md](native-code.md#kotlin-side).
 - **Process-scoped**, not ViewModel-scoped, so a photo keeps processing after the camera screen is gone. It is created lazily on first entry to RAW mode and held next to `StorageManager` and `ErrorReporter` in `TenBitRecApplication`. The ViewModel uses it but never closes it.
 - When the engine is idle and the app is in the background (`onTrimMemory(UI_HIDDEN)`), it releases its Vulkan device and pools; it rebuilds them on the next RAW-mode entry. **Idle** means no recording, no queued or running GPU work, no camera image held, *and* no pool buffer lent to Kotlin: a hand-off image still being copied into the encoder, or a RAW buffer still being written by `StillDngWriter`. Kotlin returns each lent buffer with an explicit release call when it's done; the engine counts lent buffers, and teardown waits until the count is zero. Freeing a buffer Kotlin is still reading would crash the app in native code.
-- Native → Kotlin callbacks are coarse only: photo finished (id, status, message, hand-off image), queue-state changes, and recording events (started, stopped, error, frames dropped). The photo-finished callback fires only after the native worker has waited on the job's Vulkan fence, so the image is complete when Kotlin reads it.
+- Native → Kotlin callbacks are coarse only: photo finished (id, status, message, hand-off image), queue-state changes, recording events (started, stopped, error, frames dropped), and later one small statistics buffer per measured frame ([../app-ae-wb.md](../app-ae-wb.md#raw-mode)). The photo-finished callback fires only after the native worker has waited on the job's Vulkan fence, so the image is complete when Kotlin reads it.
 
 ### Background completion
 
@@ -57,7 +58,26 @@ RAW mode uses the same camera screen and `ResolutionControlPanel`. In RAW mode, 
 - **Aspect ratio:** the aspects RAW mode supports. First version: 4:3.
 - **Resolution:** the actual output sizes for that aspect, after the encoder's alignment ([frame-contract.md](frame-contract.md#crop-geometry)), such as "4080 × 3060", in place of FHD, QHD and UHD. First version: one entry, the full binned RAW size.
 
-Both lists come from the same code that sets the output size, built from the RAW sizes Android reports for camera 0, so no size is hardcoded for a phone. Aspects that aren't built yet aren't listed. The choices are stored in `RawSettings` and, like the current buttons, can't change while recording. The frame rate button and slider stay as they are, and so do the CameraX video mode's buttons.
+Both lists come from the same code that sets the output size, built from the RAW sizes Android reports for camera 0, so no size is hardcoded for a phone. Aspects that aren't built yet aren't listed. The choices are stored in `RawSettings` and, like the current buttons, can't change while recording. The CameraX video mode's buttons stay as they are.
+
+### Frame rate slider
+
+RAW mode has no frame rate button and no variable range: one slider sets one rate, with the single thumb the CameraX video mode shows in full manual.
+
+- **Highest value:** what the RAW stream can deliver at the chosen format and size, 1 ÷ the slower of its own and the preview's minimum frame duration (`RawStreamCapabilities`).
+- **Lowest value:** 1 ÷ the slowest shutter time, or 1 ÷ the longest frame where that is higher (`SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_MAX_FRAME_DURATION`).
+- **Full manual exposure:** any value between them, with detents at 24, 30, 48 and 60 where they are in range.
+- **The camera's AE, and the priority modes:** only the fixed rates the camera lists (`CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES`) within the same limits, because Android accepts no others there. Leaving full manual moves the slider to the nearest one.
+- **The resolution sets the limit, never the other way around.** Choosing another resolution or RAW format moves the slider's top. A rate above the new top drops to it, and choosing a rate never changes the resolution.
+- **Locked while recording.** The slider can't be moved, and the shutter slider ends at one frame's length, such as 1/30 s at 30 fps, so a recording has a constant frame rate.
+
+How the rate reaches the camera is in [capture.md](capture.md#request-handler).
+
+### Settings page
+
+RAW mode has its own settings page, built from the same components as the CameraX video mode's (`SettingsComponents` and the shared sections). Its values are its own ([design.md](design.md#raw-settings)): changing a setting in one mode never changes the other.
+
+**Wait For Exposure** is a switch only RAW mode has, on by default: "Starts the recording once auto exposure fits the frame rate, up to 1 second later". What it does is in [capture.md](capture.md#recording-capture).
 
 ### `RawCaptureController`
 

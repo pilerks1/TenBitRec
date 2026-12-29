@@ -1,37 +1,27 @@
 # RAW Mode: Engine
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. The engine core, the photo graph's first version and the desktop app exist and are described in [../../engine.md](../../engine.md); existing app code is described in [../../app-structure.md](../../app-structure.md). The rest of this doc doesn't exist in code yet.
 
-The C++/Vulkan engine that develops RAW frames for photos and video, and the native frame loop that feeds it: its input contract, input tiers, structure, output, and the desktop harness. The passes it runs are in [passes.md](passes.md). The overall design is in [design.md](design.md); color science is in [color.md](color.md).
+What the engine gains to develop RAW frames for photos and video on the phone: the native frame loop that feeds it, input tiers, frame slots, output, the job queue, and later additions to the desktop harness. The passes it runs are in [passes.md](passes.md). The overall design is in [design.md](design.md); color science is in [color.md](color.md).
 
-## Native layout (`engine/`, a top-level CMake project)
+## Native layout
 
-The engine is its own CMake project at the repository root, so the Android build and the desktop build use the same source tree. Gradle points `externalNativeBuild` at `engine/CMakeLists.txt`.
+The phone build uses the same `app/src/main/cpp/engine/` project as the desktop app ([../../engine.md](../../engine.md#layout)). Two things are added beside it, in `app/src/main/cpp/`:
 
-```
-engine/
-  CMakeLists.txt
-  core/        portable C++: Vulkan device, memory, pass graph and backends, tiling, frame
-               slots, job queue, frame contract, curves
-  shaders/     Slang sources (pass functions in modules, photo and video kernels),
-               compiled to SPIR-V by CMake for both targets
-  android/     JNI bridge, the native frame loop (AImageReader, pairing), RAW input
-               tiers, encoder-buffer imports, hand-off buffers as direct ByteBuffers,
-               Android logging
-  desktop/     harness executable (DNG in via a DNG library, image out via an image library)
-```
+- `CMakeLists.txt`: what Gradle's `externalNativeBuild` points at. It adds `engine/` and `android/`.
+- `android/`: JNI bridge, the native frame loop (AImageReader, pairing), RAW input tiers, encoder-buffer imports, hand-off buffers as direct ByteBuffers, Android logging.
 
-`core/` must not include Android or JNI headers. `android/` and `desktop/` are thin platform layers around it. The engine contains no encoder, container, EXIF or DNG code, and knows nothing about Camera2 objects: it receives packed descriptors and RAW pixels, and returns developed images. The frame loop in `android/` holds the Android objects (`AImage`, `AHardwareBuffer`) and hands `core/` pointers and descriptors.
+`core/` gains pass backends and frame slots. `android/` and the root's `desktop/` stay thin platform layers around the engine. The engine contains no encoder, container, EXIF or DNG code (the DNG reader belongs to `desktop/`), and knows nothing about Camera2 objects: it receives packed descriptors and RAW pixels, and returns developed images. The frame loop in `android/` holds the Android objects (`AImage`, `AHardwareBuffer`) and hands `core/` pointers and descriptors.
 
 The JNI boundary rules are in [native-code.md](native-code.md).
 
 ## Frame contract
 
-The engine's one input contract, used the same way on the phone and on the desktop: `SensorProfile` (per camera and sensor mode), `CaptureSet` (the frames that make one result), `FrameDescriptor` (per frame, including crop geometry and resampling), `DevelopRequest` (per photo or recording), how they cross JNI, and which fields survive a DNG. See [frame-contract.md](frame-contract.md).
+The parts the photo baseline reads exist in `core/contract/`. The full contract, used the same way on the phone and on the desktop, is `SensorProfile` (per camera and sensor mode), `CaptureSet` (the frames that make one result), `FrameDescriptor` (per frame, including crop geometry and resampling), `DevelopRequest` (per photo or recording), how they cross JNI, and which fields survive a DNG. See [frame-contract.md](frame-contract.md).
 
 ## Capture input
 
-The RAW readers are native: one `AImageReader` in `engine/android/` per RAW stream, whose surface Kotlin adds to the session. The first version has one, at the format and size from `RawSettings`. Images never pass through Kotlin. (Logical-camera RAW later needs the Java `MultiResolutionImageReader`; see [camera-session.md](camera-session.md#later-other-lenses).)
+The RAW readers are native: one `AImageReader` in `app/src/main/cpp/android/` per RAW stream, whose surface Kotlin adds to the session. The first version has one, at the format and size from `RawSettings`. Images never pass through Kotlin. (Logical-camera RAW later needs the Java `MultiResolutionImageReader`; see [camera-session.md](camera-session.md#later-other-lenses).)
 
 The frame loop serves photos and video:
 
@@ -41,15 +31,16 @@ The frame loop serves photos and video:
 - A recording is one open-ended capture set. Its frames are numbered in order as they are paired, and each is developed on its own as soon as a frame slot is free, without waiting for the set to end. It runs at depth 3–4 through the frame slots (see Structure) and drops the newest frame when all are in use, so the camera never stalls; dropped frames are counted and reported.
 - A photo's frames are never dropped for lack of space: memory and pairing places (see Reader size) for the whole set are reserved before the capture is submitted, and the capture is refused if there aren't enough of both.
 - It hands each paired frame to the input tier below, then to the engine.
+- Later, for App AE and App WB, it also measures a sparse sample of each frame on the CPU ([../app-ae-wb.md](../app-ae-wb.md#raw-mode)).
 
 ### Input tiers
 
-The engine reads RAW through one of three tiers, ranked by efficiency. The compatibility probe records which tiers work on the device ([compatibility-encoders.md](compatibility-encoders.md#16-input-and-encoder-input-tiers)); the engine uses the most efficient tier that passed, and the copy tier always works. Using a lower tier because a higher one failed its probe is an internal choice shown in the compatibility report, not a user setting. Every tier feeds the same first pass.
+The engine reads RAW through one of three tiers, ranked by efficiency. The compatibility report tests tiers 1 and 2 on synthetic RAW buffers early ([compatibility-gpu.md](compatibility-gpu.md#zero-copy-input)), and its later camera probe confirms them on live ones ([../compatibility-camera-probe.md](../compatibility-camera-probe.md#zero-copy-input-on-real-camera-buffers)). The engine uses the most efficient tier the camera probe confirmed, and the copy tier always works. Using a lower tier because a higher one failed is an internal choice shown in the compatibility report, not a user setting. Every tier feeds the same first pass.
 
 | Rank | Tier | How | CPU copy | Gate |
 | --- | --- | --- | --- | --- |
 | 1 | Hardware buffer import | The RAW image's `AHardwareBuffer` (`Image.getHardwareBuffer`, `AImage_getHardwareBuffer`) imported with `VK_ANDROID_external_memory_android_hardware_buffer`. The reader is created with GPU read usage. | None | Probe: the import gives a VkFormat or `BLOB` buffer the shader can read as raw values. Expected to fail on most devices: Android maps no VkFormat to RAW buffers, so they usually import only as an opaque external format, which a shader can sample but not read raw. |
-| 2 | Host pointer import | The plane's mapped address (its direct `ByteBuffer`) imported as a `VkBuffer` with `VK_EXT_external_memory_host`; the GPU reads the camera buffer in place. | None | Static: the extension is present. Probe: the plane address meets `minImportedHostPointerAlignment` and a live import succeeds (some kernels refuse to import mapped camera memory), and the GPU reads the same values the CPU sees. |
+| 2 | Host pointer import | The plane's mapped address (its direct `ByteBuffer`) imported as a `VkBuffer` with `VK_EXT_external_memory_host`; the GPU reads the camera buffer in place. | None | Query: the extension is present. Probe: the plane address meets `minImportedHostPointerAlignment` and a live import succeeds (some kernels refuse to import mapped camera memory), and the GPU reads the same values the CPU sees. |
 | 3 (fallback) | Copy | One CPU copy of the plane into an engine pool buffer, stripping row padding. | One, ~3–6 ms for a 12 MP `RAW_SENSOR` frame | None: always works. |
 
 The first version implements tier 3 only. Tiers 1 and 2 arrive with the later zero-copy work ([design.md](design.md#milestones)).
@@ -82,15 +73,13 @@ At the cap for held images, a recording drops the newest frame. A new photo is r
 
 ## Structure
 
-- **Passes and kernels** are defined in [passes.md](passes.md). Photos run a graph of passes; each declares its inputs, output, scale and **halo** (how many neighboring pixels it reads), so the scheduler can cut the image into tiles with enough overlap. Video runs the same passes grouped into as few dispatches as practical — **at least two in the first version** (benchmarking 2- vs. 3-dispatch layouts), without tiling.
+- **Passes and kernels** are defined in [passes.md](passes.md). The photo graph gains a scheduler that uses each pass's scale and **halo** to cut the image into tiles with enough overlap. Video runs the same passes grouped into as few dispatches as practical — **at least two in the first version** (benchmarking 2- vs. 3-dispatch layouts), without tiling.
 - Global operations (histograms, statistics, pyramid-based tone mapping) run on a downscaled copy first (photos; for video, from the previous frame's statistics); full-resolution tiles then read those results.
 - Spatial parameters are in units relative to image size, not pixels, so a downscaled run matches the full-size run.
-- Work is submitted in small batches (a few tiles per command buffer), so no single submission runs long enough to trip the driver's GPU timeout and cause a device loss. The timeout is driver-specific; batch sizes are measured on both GPUs.
-- Photo intermediates are tiles by default. A pass that can't work in tiles may ask for a full-size intermediate, which counts against the job's byte budget. The first version has one: the 16-bit mosaic between its two dispatches (about 25 MB at 12 MP), so every tile of the first dispatch finishes before the second starts and no tile recomputes a halo ([color-math.md](color-math.md#2-day-1-architecture-ab-two-dispatch-with-direct-24-sample-mhc)). The other full-size buffers are the RAW inputs, one per frame in the set, and the Y'CbCr output (about 37 MB for 10-bit P010 at 12 MP, 19 MB for 8-bit NV12). Writing straight into a buffer the encoder takes removes the Y'CbCr output where the device allows it (encoder tier 1 in [encoding.md](encoding.md#encoder-input-tiers)). Revisit for 50 MP.
-- **Frame slots.** Work moves through a small ring of frame slots (command buffers, descriptor sets, input and output bindings), synchronized with timeline semaphores. Photos run one slot. Recordings run 3–4, so the camera, the GPU and the encoder work on different frames at once, on the same scheduler.
-- A persistent `VkPipelineCache` on disk keeps device re-creation fast.
-- Vulkan baseline: 1.1 plus 16-bit storage, float16 arithmetic and timeline semaphores. The exact feature list is pinned in `engine/core`; a device without it doesn't get RAW mode.
-
+- The tiles per submission (8 today) are measured on both phone GPUs, because the driver's timeout, which would cause a device loss, is driver-specific.
+- Photo intermediates are tiles by default. A pass that can't work in tiles may ask for a full-size intermediate, which counts against the job's byte budget. The first version has one, the mosaic (about 25 MB at 12 MP). The other full-size buffers are the RAW inputs, one per frame in the set, and the Y'CbCr output (about 37 MB for 10-bit P010 at 12 MP, 19 MB for 8-bit NV12). Writing straight into a buffer the encoder takes removes the Y'CbCr output where the device allows it (encoder tier 1 in [encoding.md](encoding.md#encoder-input-tiers)). Revisit for 50 MP.
+- **Frame slots.** Work moves through a small ring of frame slots (command buffers, descriptor sets, input and output bindings), synchronized with timeline semaphores. Photos run one slot, which is what exists today. Recordings run 3–4, so the camera, the GPU and the encoder work on different frames at once, on the same scheduler.
+- A phone without the engine's Vulkan baseline ([../../engine.md](../../engine.md#engine-and-vulkan)) doesn't get RAW mode.
 
 ## Output: the hand-off image
 
@@ -100,7 +89,7 @@ The develop graph ends at the finished, encoded R'G'B' (curve applied). An outpu
 | --- | --- | --- |
 | Y'CbCr conversion | Photos; video in encoder tier 1 and the copy tier | P010 or NV12, into an imported encoder buffer (encoder tier 1) or a host-visible pool buffer (copy tier) |
 | R'G'B' encoder buffer | Video only, encoder tiers 2 and 3 | `RGBA_1010102` or `RGBA_8888` into an encoder buffer; the encoder converts to Y'CbCr |
-| R'G'B' 16-bit (later) | Software encoders; the desktop harness's PNG | Up to 16 bits per channel |
+| R'G'B' 16-bit | The desktop harness's PNG (exists); software encoders (later) | Up to 16 bits per channel |
 
 The encoder input tiers and their ranking are in [encoding.md](encoding.md#encoder-input-tiers). The output stage may be a fragment pass (one full-screen triangle) on the same queue as the compute passes: encoder buffers often allow color-attachment writes but not storage writes.
 
@@ -110,9 +99,9 @@ For photos, and for video in encoder tier 1 and the copy tier, the engine owns t
 - **Conversion:** explicit matrix (BT.2020 non-constant-luminance or BT.709), range, and chroma downsampling filter and siting, all chosen by the engine (specified in [color-output.md](color-output.md)).
 - **Color description:** primaries, transfer (the curve's encoding), matrix and range, sent with the image so the encoder can tag the file.
 
-Where the CPU reads the output (the copy tier and the desktop harness), the job's last command is a buffer barrier from the output stage's write to `HOST_READ`; the fence alone doesn't make GPU writes visible to the CPU. For photos, the native worker waits on the job's Vulkan fence before invoking the photo-finished callback. In the copy tier, Kotlin receives the buffer as a direct `ByteBuffer` (no copy into the Java heap), hands it to the encoder ([photo-output.md](photo-output.md)), and returns it to the pool when the encoder has taken it. For video, the frame loop feeds the encoder input itself ([encoding.md](encoding.md#video-encoder-audio-and-muxing)).
+In the copy tier, the job's last command is a buffer barrier from the output stage's write to `HOST_READ`, as in the desktop harness; the fence alone doesn't make GPU writes visible to the CPU. For photos, the native worker waits on the job's Vulkan fence before invoking the photo-finished callback. In the copy tier, Kotlin receives the buffer as a direct `ByteBuffer` (no copy into the Java heap), hands it to the encoder ([photo-output.md](photo-output.md)), and returns it to the pool when the encoder has taken it. For video, the frame loop feeds the encoder input itself ([encoding.md](encoding.md#video-encoder-audio-and-muxing)).
 
-The later 16-bit R'G'B' output stage is for formats that take RGB or high bit depths directly (PNG, JPEG XL, JPEG, 12-bit AVIF). It feeds software encoders; see "Beyond 10 bits" in [photo-output.md](photo-output.md#beyond-10-bits-later).
+On the phone, the 16-bit R'G'B' output stage is later work for formats that take RGB or high bit depths directly (PNG, JPEG XL, JPEG, 12-bit AVIF). It feeds software encoders; see "Beyond 10 bits" in [photo-output.md](photo-output.md#beyond-10-bits-later).
 
 ## Job queue and backpressure
 
@@ -138,27 +127,17 @@ This queue is for photos. A recording doesn't queue: its frames move through the
 
 ## Build and native conventions
 
-Toolchain, compiler flags, CMake, Vulkan setup, Slang rules and the JNI boundary are in [native-code.md](native-code.md).
+What exists is in [../../engine.md](../../engine.md#build-rules). The Android build and the JNI boundary are in [native-code.md](native-code.md).
 
 ## Desktop harness
 
-A separate program on your PC, built from the same `engine/core` and `engine/shaders` code the phone runs. It is **not** part of the app or the APK. The phone and the PC share the source code and the DNG files you copy between them, nothing else.
+The harness exists: a small window and a command line that develop one DNG or a whole folder, from the phone or the PC ([../../engine.md](../../engine.md#desktop-app)). It is **not** part of the app or the APK. The phone and the PC share the source code and the DNG files you copy between them, nothing else. It keeps showing no images: results are viewed, and compared with other photos, in an external viewer.
 
-### Workflow
+Additions, each with the engine feature it needs:
 
-1. Take a RAW photo: in TenBitRec with DNG save on, or with any other app that saves Bayer DNGs.
-2. Copy the DNG to the PC (USB, `adb pull`, or a synced folder).
-3. Open it in the harness and press Process. The harness develops it on the PC GPU with the same graph, curves and output settings the phone would use, and saves the result.
+- **Curve and output settings** next to Grey Point, once the engine has more than BT.709 SDR.
+- **HDR output:** for HLG and PQ the PNG carries a `cICP` chunk (a few bytes) that marks it as HDR, so HDR-aware viewers such as Chrome and Edge show it as HDR; other viewers show it as plain SDR.
+- **Reference comparison:** compares the output against a saved reference image and prints the difference, only when run by hand. Per `AGENTS.md`, there are no automated tests.
+- **Descriptor file:** loads a copy of the phone's packed `FrameDescriptor` next to the DNG ([frame-contract.md](frame-contract.md#dng-on-the-desktop)).
 
-The harness is a small desktop window (Dear ImGui on the engine's own Vulkan device): open file, choose curve and output settings, Process. You view the result in an external viewer. A command-line mode processes a whole folder.
-
-### Input and output
-
-- **Input:** a DNG library reads the DNG (LibRaw, or Adobe's DNG SDK) and the harness builds the [frame contract](frame-contract.md) from its tags. Bayer DNGs only, compressed or not. Linear (already demosaiced) DNGs such as Expert RAW's are out of scope.
-- **Output:** a 16-bit PNG of the finished R'G'B' image, after all color rendering and before the Y'CbCr step, so there is no compression or chroma loss. It's the simplest file that opens anywhere: written with lodepng (two source files, zlib license). For HLG and PQ output the PNG carries a `cICP` chunk (a few bytes) that marks it as HDR, so HDR-aware viewers such as Chrome and Edge show it as HDR; other viewers show it as plain SDR. The harness doesn't encode: the PC's encoders aren't the phone's, and encoding isn't what the harness checks.
-- Bit depth comes from the output setting, not the RAW format. RAW10/RAW12 describe how the sensor stores each photosite before demosaic; a 12-bit RAW can make a 10-bit or an 8-bit photo.
-
-### Limits
-
-- The harness doesn't prove phone performance, memory limits, or Adreno/Xclipse driver behavior (precision, subgroup size, driver bugs). The phones remain the authority for those.
-- Per `AGENTS.md`, there are no automated tests. The harness can compare its output against a saved reference image and print the difference, but only when run by hand.
+The harness doesn't encode: the PC's encoders aren't the phone's, and encoding isn't what the harness checks. Bit depth comes from the output setting, not the RAW format: RAW10/RAW12 describe how the sensor stores each photosite before demosaic, and a 12-bit RAW can make a 10-bit or an 8-bit photo.

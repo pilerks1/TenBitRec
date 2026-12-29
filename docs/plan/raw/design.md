@@ -1,10 +1,10 @@
 # RAW Mode: Design
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. Milestone 1, the engine core with its desktop app, exists and is described in [../../engine.md](../../engine.md). Nothing else in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
 The high-level design of RAW mode, where the app owns Camera2 directly. RAW mode captures photos (a set of RAW frames, one in the first version) and video (continuous RAW frames until recording stops) from one camera session, one native frame loop, one engine and one set of RAW settings. Photo is built first; the architecture serves both from the start. The CameraX video mode is unchanged and separate.
 
-Related docs: [camera-session.md](camera-session.md) (camera ownership, session, the RAW stream), [capture.md](capture.md) (requests, metering, photo and recording capture), [preview.md](preview.md) (live preview), [kotlin-integration.md](kotlin-integration.md) (Kotlin packages, engine wrapper, background completion), [engine.md](engine.md) (C++/Vulkan engine, input tiers, desktop harness), [passes.md](passes.md) (the pass interface, stages, photo and video kernels, adding shaders), [frame-contract.md](frame-contract.md) (the engine's input contract, crop geometry, output sizes), [native-code.md](native-code.md) (toolchain, build and JNI rules), [color.md](color.md) (color science), [encoding.md](encoding.md) (encoder input tiers, photo and video encoding, storage), [compatibility-tab.md](compatibility-tab.md) (the compatibility report's RAW tab). Shared rules are in [../../app-structure.md](../../app-structure.md) and [../../camera-control.md](../../camera-control.md), with their planned changes in [../existing-code.md](../existing-code.md); this doc does not repeat them. RAW mode reuses the existing camera UI; these docs describe the state and actions it drives, and the one control that changes, aspect and resolution ([kotlin-integration.md](kotlin-integration.md#aspect-and-resolution-controls)).
+Related docs: [camera-session.md](camera-session.md) (camera ownership, session, the RAW stream), [capture.md](capture.md) (requests, metering, photo and recording capture), [preview.md](preview.md) (live preview), [kotlin-integration.md](kotlin-integration.md) (Kotlin packages, engine wrapper, background completion), [engine.md](engine.md) (what the C++/Vulkan engine gains: frame loop, input tiers, output, job queue), [passes.md](passes.md) (the pass interface, stages, photo and video kernels, adding shaders), [frame-contract.md](frame-contract.md) (the engine's input contract, crop geometry, output sizes), [native-code.md](native-code.md) (Android build and JNI rules), [color.md](color.md) (color science), [calibration.md](calibration.md) (measuring each camera's real gain and noise), [encoding.md](encoding.md) (encoder input tiers, photo and video encoding, storage), [compatibility-tab.md](compatibility-tab.md), [compatibility-gpu.md](compatibility-gpu.md) and [compatibility-encoders.md](compatibility-encoders.md) (the compatibility report's RAW tab). Shared rules are in [../../app-structure.md](../../app-structure.md) and [../../camera-control.md](../../camera-control.md), with their planned changes in [../existing-code.md](../existing-code.md); this doc does not repeat them. RAW mode reuses the existing camera UI; these docs describe the state and actions it drives, and the one control that changes, aspect and resolution ([kotlin-integration.md](kotlin-integration.md#aspect-and-resolution-controls)).
 
 ## Goal
 
@@ -17,7 +17,7 @@ Related docs: [camera-session.md](camera-session.md) (camera ownership, session,
 - **TenBitRec owns:** camera control, the shaders, the color science, and RAW processing, up to a finished, developed frame with a declared color description.
 - **Existing components own everything after that:** encoding, audio encoding, muxing, EXIF embedding, DNG writing, and storage. These are platform APIs, Jetpack libraries, hardware encoders, and later open-source software encoders, used under their licenses. Kotlin drives them and picks the storage location, permissions and file names. The one exception is the EXIF block, which the app builds (see [encoding.md](encoding.md)).
 
-RAW mode has **no grading sliders**. Its controls are the existing sensor controls (shutter, ISO, focus, white balance, and so on) and the RAW settings below. The curve settings are the same `GammaSettings` the CameraX video mode uses.
+RAW mode has **no grading sliders**. Its controls are the existing sensor controls (shutter, ISO, focus, white balance, and so on) and the RAW settings below. The curve settings use the same `GammaSettings` type as the CameraX video mode, with RAW mode's own values.
 
 The first version is simple: one frame per photo, one RAW stream, a few shaders. The shader architecture is flexible, light and fast from the start, so computational photography, neural networks, LUTs and contributed shaders can be added later as passes, without changing the session, frame loop, contract or scheduler ([passes.md](passes.md#goals)).
 
@@ -34,7 +34,7 @@ The first version is simple: one frame per photo, one RAW stream, a few shaders.
 | Exposure | Auto: AE's exposure at the press, without waiting. Manual: exactly the preview's values | Follows the user's exposure settings, as in the CameraX video mode |
 | Leaving the app | Queued photos keep processing until saved (`RawProcessingService`) | Recording stops, as in the CameraX video mode |
 
-Both use the same session, RAW stream, frame loop, frame contract, pass functions, curves, input tiers, encoder tiers and compatibility probes.
+Both use the same session, RAW stream, frame loop, frame contract, pass functions, curves, input tiers, encoder tiers and compatibility checks.
 
 **Photo during recording (later, opportunistic).** The RAW frame at the moment of the press is already in the stream, so a photo can be taken from it. Two ways, to be chosen when built: develop it with the video's algorithms (cheap; the photo has the video's quality), or hold the frame and develop it with the photo graph at lower priority while recording continues (photo quality; competes with the video for GPU time and thermal headroom). Not in the first version.
 
@@ -58,12 +58,12 @@ Both use the same session, RAW stream, frame loop, frame contract, pass function
 | Frame loop | Native: the RAW reader, pairing each image with its packed capture result, and the engine, writing into encoder buffers Kotlin lends it. One job per capture set for photos, depth 3–4 for video |
 | Camera API in the CameraX video mode | CameraX (unchanged) |
 | Request, result and telemetry code | Shared by both pipelines through one backend interface |
-| Curve math | Moves to C++. Kotlin calls it for the CameraX video mode when settings change |
+| Curve math | Slang for RAW mode, on the phone and the desktop. The CameraX video mode keeps its Kotlin curves ([color.md](color.md#direction)) |
 | Live preview | First version: the camera ISP handles the preview end to end, in a dynamic range the camera reports (for example SDR 8-bit or HLG 10-bit), for photos and during recording. The RAW settings' curve is not sent to the preview. No GPU work. A GPU preview shader comes later |
-| RAW input | Input tiers ranked by efficiency (hardware buffer import, host pointer import), with a copy fallback, chosen per device by the compatibility probe ([engine.md](engine.md#input-tiers)). First version: the copy tier |
+| RAW input | Input tiers ranked by efficiency (hardware buffer import, host pointer import), with a copy fallback, chosen per device by the compatibility report's checks ([engine.md](engine.md#input-tiers)). First version: the copy tier |
 | Output formats (first version) | Desktop M1: 16-bit PNG (BT.709 SDR). Android photos (M5): HEIC on the hardware encoder, 8-bit SDR first; 10-bit SDR, HLG, PQ, and Apple Log once the additional curves land (API 33+ where 10-bit is reported). Video (M6): HEVC Main10 on the hardware encoder |
 | Engine lifetime | Process-scoped, lazily created, kept alive by a foreground service while photos are queued |
-| Desktop | Standalone harness for debugging on a PC. Not part of the APK |
+| Desktop | Standalone harness for debugging on a PC ([../../engine.md](../../engine.md#desktop-app)). Not part of the APK |
 | ABI | `arm64-v8a` |
 
 ## RAW settings
@@ -72,17 +72,19 @@ One group of settings drives both photos and video. The data model is `RawSettin
 
 - **Shared look:** the curve (`GammaSettings`), color and white balance handling, output bit depth and transfer, and the RAW stream's format and size. Photos and video look the same by construction.
 - **Algorithms:** demosaic, denoise, and later passes. Each algorithm declares whether it runs at video frame rates and may name a fast variant of itself for video. Video uses the algorithm or its fast variant; an algorithm with neither is unavailable for video at that frame rate (grayed, per the app-wide policy). Photos can use any algorithm.
-- **Output per capture type:** photo (output size, container and quality, DNG save); video (output size, encoder, bitrate, frame rate, audio). In the first version both output sizes are the full binned RAW size ([frame-contract.md](frame-contract.md#output-sizes)).
+- **Output per capture type:** photo (output size, container and quality, DNG save); video (output size, encoder, bitrate, frame rate, audio, Wait For Exposure). In the first version both output sizes are the full binned RAW size ([frame-contract.md](frame-contract.md#output-sizes)).
 
-The RAW stream's minimum frame duration at the chosen format and size bounds the video frame rate; frame rates it can't reach are grayed. New settings are new preset keys, following the existing `PresetCodec` rules (new keys only, never reuse a key).
+The RAW stream's minimum frame duration at the chosen format and size sets the top of the frame rate slider ([kotlin-integration.md](kotlin-integration.md#frame-rate-slider)).
+
+**Separate from the CameraX video mode.** RAW mode has its own settings page and its own values for every setting and every manual control, ISO included. The two modes share types and UI code, never values, and switching modes converts nothing. One preset stores both sets side by side, and each mode reads only its own. RAW mode's are new preset keys, following the existing `PresetCodec` rules (new keys only, never reuse a key); a preset without them gives RAW mode its defaults.
 
 ## Code layout and Kotlin integration
 
-The Kotlin packages, the frame loop's split between Kotlin and native code, `RawProcessingEngine`, background completion and `RawCaptureController` are in [kotlin-integration.md](kotlin-integration.md). The native engine's own layout is in [engine.md](engine.md).
+The Kotlin packages, the frame loop's split between Kotlin and native code, `RawProcessingEngine`, background completion and `RawCaptureController` are in [kotlin-integration.md](kotlin-integration.md). The native engine's own layout is in [../../engine.md](../../engine.md#layout), and what the phone adds to it in [engine.md](engine.md#native-layout).
 
 ## Per-photo timeline (estimates)
 
-From capture to saved HEIC, for one frame of the default 12 MP binned RAW (4080 × 3060, 16-bit, 25 MB) with the hardware HEIC encoder, in the first version (copy tiers). Every figure is an estimate to be measured on both S24 variants; the GPU figure is for the milestone-1 pass graph and will grow as passes (denoise, local tone mapping) are added.
+From capture to saved HEIC, for one frame of the default 12 MP binned RAW (4080 × 3060, 16-bit, 25 MB) with the hardware HEIC encoder, in the first version (copy tiers). Every figure is an estimate to be measured on the S24; the GPU figure is for the milestone-1 pass graph and will grow as passes (denoise, local tone mapping) are added.
 
 | # | Step | Where | Time | Notes |
 | --- | --- | --- | --- | --- |
@@ -99,13 +101,13 @@ From capture to saved HEIC, for one frame of the default 12 MP binned RAW (4080 
 | 11 | MediaStore publish | Kotlin | ~10–30 ms | |
 
 - **Total:** roughly 0.2–0.5 s from press to a saved HEIC, plus the exposure time.
-- **Copies:** in the first version, exactly two whole-image CPU copies (steps 4 and 8), about 10–15 ms together. Nothing is copied into the Java heap. Each is the copy fallback of a tier ladder and goes away where the device passes a higher tier's probe: the input tiers in [engine.md](engine.md#input-tiers) and the encoder input tiers in [encoding.md](encoding.md#encoder-input-tiers).
+- **Copies:** in the first version, exactly two whole-image CPU copies (steps 4 and 8), about 10–15 ms together. Nothing is copied into the Java heap. Each is the copy fallback of a tier ladder and goes away where the device passes a higher tier's check: the input tiers in [engine.md](engine.md#input-tiers) and the encoder input tiers in [encoding.md](encoding.md#encoder-input-tiers).
 - **What the next photo waits for:** only steps 1–4. After the copy the camera's buffer is free, so the next photo can be taken while the previous one develops and encodes. Developing the next photo overlaps encoding the previous one.
 - **DNG save (when on):** `DngCreator` reads the pool buffer from step 4 on an IO thread in parallel with steps 5–11; no extra copy for `RAW_SENSOR`. Writing an uncompressed 25 MB file takes roughly 30–100 ms, and the RAW buffer is held until it's done.
 
 ## Per-frame budget for video (estimates)
 
-At 30 fps each frame has 33 ms and at 60 fps 16.7 ms; with 3–4 frames in flight, each stage has to keep up with the frame rate, not finish within it. The target is GPU work well under the frame time (under 10–15 ms at 60 fps), leaving thermal headroom. The fused shader is expected to take a few milliseconds at 12.5 MP; to be measured on both S24 variants.
+At 30 fps each frame has 33 ms and at 60 fps 16.7 ms; with 3–4 frames in flight, each stage has to keep up with the frame rate, not finish within it. The target is GPU work well under the frame time (under 10–15 ms at 60 fps), leaving thermal headroom. The fused shader is expected to take a few milliseconds at 12.5 MP; to be measured on the S24.
 
 Data rates at 4080 × 3060 (12.5 MP):
 
@@ -129,7 +131,7 @@ RAW mode is offered only where all of these hold:
 
 Video recording in RAW mode additionally needs a RAW stream that sustains a video frame rate alongside the preview, and a hardware 10-bit video encoder that accepts the recording as a whole: the final output size ([frame-contract.md](frame-contract.md#crop-geometry)), frame rate, profile, bitrate, and an encoder input tier that works at that size (`VideoCapabilities.areSizeAndRateSupported`, the profile and bitrate ranges, and the tier results). Supporting each of these in some other combination isn't enough. The HEIC encoder is checked the same way, at the final photo size, bit depth and input format. Where the video checks fail, recording is unavailable in RAW mode with the reason; photos still work.
 
-The compatibility report's RAW tab shows these results, computed by the same code that gates RAW mode (see [compatibility-tab.md](compatibility-tab.md#1-raw-mode-support-summary)). Where a check fails, the feature is shown as unavailable with the reason, never left to crash.
+The compatibility report's RAW tab shows these results, computed by the same code that gates RAW mode (see [compatibility-tab.md](compatibility-tab.md#raw-mode-support-summary)). Where a check fails, the feature is shown as unavailable with the reason, never left to crash.
 
 ## Settings policy (RAW-mode exceptions)
 
@@ -139,9 +141,9 @@ The app-wide policy applies (tried as-is; grayed, never hidden), with these exce
 - RAW mode itself is gated: where Device support fails, it is shown unavailable with the reason rather than tried. The same goes for recording within RAW mode.
 - RAW mode uses camera 0 at 1×: other lenses and zoom are unavailable and grayed, low-light boost doesn't appear, and the CameraX video mode's aspect and resolution settings don't apply (frames are 4:3 at the full binned size). See [camera-session.md](camera-session.md).
 - 10-bit output options below API 33 are grayed.
-- An output combination that hasn't passed required output validation (encoded bit depth, color tags, range, chroma location) is grayed with the reason, not tried as-is, even with Filter Incompatible Settings off ([../compatibility-report.md](../compatibility-report.md#the-probe-later-phase)).
-- Video frame rates the RAW stream can't reach at the chosen format and size, and algorithms too slow for video with no fast variant, are grayed for video.
-- The post-RAW boost control doesn't appear in RAW mode, the same as on a phone that reports no post-RAW boost range, and RAW-mode requests don't send `CONTROL_POST_RAW_SENSITIVITY_BOOST`. The engine never applies the boost (see [color.md](color.md)), so the control could only change the preview. The CameraX video mode is unchanged.
+- An output combination that hasn't passed required output validation (encoded bit depth, color tags, range, chroma location) is grayed with the reason, not tried as-is, even with Filter Incompatible Settings off ([compatibility-encoders.md](compatibility-encoders.md#output-validation)).
+- The frame rate slider ends at what the RAW stream can deliver at the chosen format and size, so a faster rate can't be tried. Algorithms too slow for video with no fast variant are grayed for video.
+- The ISO panel's two sliders are analog ISO and the engine's own digital gain, which takes the place of post-RAW boost in photos and video ([capture.md](capture.md#iso-and-digital-gain)). The CameraX video mode is unchanged.
 
 ## Device checks
 
@@ -151,20 +153,21 @@ Camera and recording device checks are in [camera-session.md](camera-session.md)
 
 Photo first. Every milestone builds the shared structure (session shape, capture sets, frame loop with queue depth, frame slots, the pass interface with auxiliary buffer slots, `RawSettings`, and tier ladders) rather than photo-only shortcuts, so video and future shaders add implementations, not rework. Day-1 color scope is defined once in [color.md](color.md); deferred algorithm choices stay in [color-long-term.md](color-long-term.md).
 
-1. **Minimal desktop slice (M1).** Harness: Bayer DNG → minimal Day-1 photo baseline (`1.1` normalize, `1.3` mask hook kept unused, `1.5–1.6` folded bilinear LSC+WB, `1.8` neutral clamp, `2.1` MHC, `3.1` DNG matrix + `s_exp`, `4.1` neg. pull-in + hard clip, `5.1` BT.709 OETF) → 16-bit PNG. Passes are Slang functions behind the pass interface from the start (composed as Dispatch A/B in [color-math.md](color-math.md)), with the DNG passed as a capture set of one. Proves the frame contract, pass graph, Slang build, and curve parity.
-2. **Device feasibility spike (M2).** Run on both S24 variants before investing in full Android engine integration:
-   - Probe HEIC and HEVC Main10 encoder capabilities and actual container/bitstream bytes (`colr`, VUI, bit depth via fine 10-bit ramps, chroma siting, BT.709 gallery display, and Apple Log unspecified-transfer/limited-range checks; see [compatibility-encoders.md](compatibility-encoders.md#14-encode-probe)). Exynos is the main risk.
+1. **Minimal desktop slice (M1).** Exists: [../../engine.md](../../engine.md). Still open: the demosaic's precision ([color-math.md](color-math.md#open-decision-demosaic-precision)).
+2. **Device feasibility spike (M2).** Run on the S24 before investing in full Android engine integration:
+   - Check, with the compatibility report's own output validation, HEIC and HEVC Main10 encoder capabilities and actual container/bitstream bytes (`colr`, VUI, bit depth via fine 10-bit ramps, chroma siting, BT.709 gallery display, and Apple Log unspecified-transfer/limited-range checks; see [compatibility-encoders.md](compatibility-encoders.md#output-validation)).
    - A small debug-only Camera2 check (deleted when M4 replaces it): preview + RAW photo + 10-minute preview + RAW 30 fps stream, logging drops, spacing, thermals, and actual RAW metadata (neutral/gains, BL/WL, shading map, `SENSOR_GREEN_SPLIT`, hot-pixel map, packed RAW effective codes, center vs. corner noise).
    - *(ColorChecker, grey-card, and video-shader benchmarking run after M1 produces images, not inside M2.)*
-3. **Curve port in the app (M3).** Port all four `TonemapCurves` (BT.709, HLG, PQ + BT.2390 EETF, Apple Log) to C++ for the CameraX video mode. Verify on device that video output is unchanged.
+3. **Engine in the app (M3).** Gradle builds the engine library into the app, `NativeEngineLibrary` loads it, and `describeDevice()` and the zero-copy import tests work on the phone ([compatibility-gpu.md](compatibility-gpu.md)). No camera or UI change; the CameraX video mode doesn't use the library.
 4. **Camera2 RAW session (M4).** Camera ownership and mode switching, `camera/control/` extraction, `Camera2RequestBackend`, camera 0 at 1×, tap to meter, ISP preview with camera-reported dynamic ranges, one RAW stream from `RawSettings`, native frame loop with packed capture results and one-frame capture sets, aspect/resolution dropdowns, telemetry, smooth rotation.
-5. **Photo slice (M5).** Capture → copy tier → M1 graph → `6.1` Y′CbCr → hardware HEIC encoder and `MediaMuxer` (+ optional DNG, EXIF) → `MediaStorageManager` → foreground service and queue budget.
+5. **Photo slice (M5).** Capture → copy tier → M1 graph → `6.1` Y′CbCr → hardware HEIC encoder and `MediaMuxer` (+ optional DNG, EXIF) → `MediaStorageManager` → foreground service and queue budget. Includes the automatic gain check ([calibration.md](calibration.md#gain-check)).
 6. **Video slice & recording (M6).** Repeating request with RAW target, frame slots depth 3–4, fused shader from the same pass functions, copy/tier-2 encoder → HEVC Main10 at 30 fps; then audio capture/encoding, muxing, A/V sync, and storage-full/thermal stops.
 
 ### Later (separate, independent milestones)
 
-- **Color & quality upgrades** ([color-long-term.md](color-long-term.md), [temporal-denoise.md](temporal-denoise.md)): HLG, PQ, and Apple Log in RAW shaders; `4.1` BT.2390 SDR shoulder; `1.2` hot/dead pixels; `1.3` smoothstep ramp + flat-field calibration; `1.4` raw denoise (bilateral → guided → EAW → Hybrid BM3D+EAW) & temporal denoise; `1.7` green equilibration; `1.8` opposed-chroma highlight reconstruction (diffusion / local video) & Guided Laplacians; `2.2` false-color suppression; RCD and VNG4+RCD demosaic; App AE and App WB; ACES / AgX; `6.1` TPDF dither & luma-guided 4:2:0.
-- **Performance & zero-copy:** input tiers 1–2, encoder tiers 1 & 3 (with probes), 60 fps where the sensor allows it, GPU preview shader.
+- **Color & quality upgrades** ([color-long-term.md](color-long-term.md), [temporal-denoise.md](temporal-denoise.md)): HLG, PQ, and Apple Log in RAW shaders; `4.1` BT.2390 SDR shoulder; `1.2` hot/dead pixels; `1.3` smoothstep ramp + flat-field calibration; `1.4` raw denoise with the full sensor calibration ([calibration.md](calibration.md#full-calibration)) (bilateral → guided → EAW → Hybrid BM3D+EAW) & temporal denoise; `1.7` green equilibration; `1.8` opposed-chroma highlight reconstruction (diffusion / local video) & Guided Laplacians; `2.2` false-color suppression; RCD and VNG4+RCD demosaic; ACES / AgX; `6.1` TPDF dither & luma-guided 4:2:0.
+- **App AE and App WB** in RAW mode ([../app-ae-wb.md](../app-ae-wb.md)). They come to the CameraX video mode first, which depends on none of these milestones.
+- **Performance & zero-copy:** input tiers 1–2, encoder tiers 1 & 3, once the [camera probe](../compatibility-camera-probe.md) and the encoder round trips exist, 60 fps where the sensor allows it, GPU preview shader.
 - **Features & formats:** RAW zoom (crop / bicubic / in-sensor), lens distortion + lateral CA, more aspects/resolutions (`21:9`, `18:9`, `16:9`, `3:2`), non-binned capture, hardware APV and AV1, additional photo encoders (JPEG XL / AVIF / 16-bit PNG), LUTs, other lenses, ZSL, gain maps, location, photo during recording.
 
 ## Open questions

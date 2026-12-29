@@ -17,7 +17,7 @@ node .claude/skills/structure-check/check-structure.js --all      # whole reposi
 node .claude/skills/structure-check/check-structure.js <paths...> # specific files or folders
 ```
 
-It reports import-boundary violations (`camera/camera2` importing CameraX/Compose/ViewModels, `data/storage` importing CameraX, `engine/core` including Android/JNI headers), files outside 50-250 lines (approved large files marked), Kotlin block-bodied functions over 50 lines, generic `Utils`/`Helpers`/`Shared`/`Wrapper` names, single-file folders in `main`, and docs outside 5-20 KB. Function lengths for C++ and Slang are not measured yet; extend `longFunctions` when `engine/` exists.
+It reports import-boundary violations (`camera/camera2` importing CameraX/Compose/ViewModels, `data/storage` importing CameraX, `engine/core` including Android/JNI headers, the engine including the desktop app), files outside 50-250 lines (approved large files marked), functions over 50 lines (Kotlin with a block body, C++ and Slang definitions; lambdas count toward the function around them), generic `Utils`/`Helpers`/`Shared`/`Wrapper` names, single-file folders in `main`, and docs outside 5-20 KB.
 
 The numbers are prompts for review, not violations: AGENTS.md allows long cohesive Compose declarations, ordered camera transactions, small independent contracts, and docs that read better as one file.
 

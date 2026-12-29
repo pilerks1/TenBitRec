@@ -1,20 +1,20 @@
 # Changes to Existing Code (RAW mode)
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; the current structure and control rules are in [../app-structure.md](../app-structure.md) and [../camera-control.md](../camera-control.md). When each change lands, rewrite the current doc to describe it and remove it here.
+Status: planned, not implemented. Nothing in this doc exists in code yet except the engine and the desktop app ([../engine.md](../engine.md)); the current structure and control rules are in [../app-structure.md](../app-structure.md) and [../camera-control.md](../camera-control.md). When each change lands, rewrite the current doc to describe it and remove it here.
 
-How today's code changes when RAW mode arrives: new packages, renamed files, one request-backend interface for both pipelines, and tone curves moving to C++. The RAW-mode design itself is in [raw/design.md](raw/design.md).
+How today's code changes when RAW mode arrives: new packages, renamed files, and one request-backend interface for both pipelines. The RAW-mode design itself is in [raw/design.md](raw/design.md).
 
 ## New packages
 
-These packages and the `engine/` folder do not exist yet.
+These packages do not exist yet. `app/src/main/cpp/engine/` exists, but Gradle doesn't build it, and the `android/` folder beside it is still to come.
 
 | Future work | Package |
 | --- | --- |
 | Direct Camera2 device, session, and output ownership | `camera/direct/` |
-| Backend-neutral control coordination | `camera/control/` |
-| Native engine bridge: library loading, tone curves, frame-contract packing, engine and frame-loop control, tier selection, foreground service | `camera/processing/` |
+| Backend-neutral control coordination, and the app's own AE and WB ([app-ae-wb.md](app-ae-wb.md)) | `camera/control/` |
+| Native engine bridge: library loading, frame-contract packing, engine and frame-loop control, tier selection, foreground service | `camera/processing/` |
 | Encoding and file output hand-off: photos (HEIC, DNG, EXIF) and video (video encoder, audio, muxing) | `camera/encoding/` |
-| The C++/Vulkan engine and the native frame loop | `engine/` (repository root) |
+| JNI bridge and native frame loop | `app/src/main/cpp/android/` |
 
 ## Renames that come with the RAW mode work
 
@@ -40,7 +40,7 @@ These are already backend-neutral and will serve both pipelines unchanged: `Came
 ```kotlin
 interface CameraRequestBackend {
     val generation: Long
-    suspend fun apply(overrides: CameraRequestOverrides)   // replace the whole app-owned key set
+    suspend fun apply(overrides: CameraRequestOverrides, digitalGain: Float?)   // replace the whole app-owned key set; the gain is RAW mode only
     suspend fun applyMetering(target: MeteringTarget, flags: Int)
     suspend fun cancelMetering()
     fun detach()
@@ -57,9 +57,9 @@ What RAW mode reuses, and what is new (all Kotlin):
 
 | Part | RAW mode |
 | --- | --- |
-| Turning controls into request keys (`CameraRequestCompiler`, `CameraRequestOverrides`) | Reused unchanged |
+| Turning controls into request keys (`CameraRequestCompiler`, `CameraRequestOverrides`) | Reused, without the post-RAW boost key |
 | Ordering, coalescing, failure handling, exposure handoffs (`CameraControlCoordinator`, `ExposureHandoff`) | Reused through the interface |
-| Reading results and telemetry (`CameraFrameMetadata`, `CameraResultReader`, `TelemetryCoordinator`) | Reused unchanged |
+| Reading results and telemetry (`CameraFrameMetadata`, `CameraResultReader`, `TelemetryCoordinator`) | Reused. The ISO and gain shown are split ([raw/capture.md](raw/capture.md#iso-and-digital-gain)) |
 | Tap to meter: gestures, marker, state, modes, `meteringFlags`, `TemporaryMeteringMonitor` | Reused |
 | Tap to meter: position mapping and regions | New ([raw/capture.md](raw/capture.md#tap-to-meter)) |
 | Building and submitting requests (`Camera2RequestBackend`) | New: the one request handler ([raw/capture.md](raw/capture.md#request-handler)). `CameraXRequestBackend` can't be reused, because it writes through CameraX's `CameraControl` |
@@ -68,14 +68,7 @@ What RAW mode reuses, and what is new (all Kotlin):
 - `CameraXRequestBackend` implements both interfaces as it works today.
 - `Camera2RequestBackend` rebuilds the whole request from its state every time, so the whole key set is replaced by construction and a released override returns to RAW mode's base value.
 - `CameraControlCoordinator.detach` takes the backend being detached and ignores any other than the attached one. Which pipeline may attach is decided by [raw/camera-session.md](raw/camera-session.md#camera-ownership).
-- In RAW mode the capabilities given to the coordinator, compiler and UI report no low-light boost and no post-RAW sensitivity boost. The existing checks on those capabilities then keep both out of every request, including on entering full manual, and hide their controls as on a phone without them.
-- The coordinator gains an optional recording frame rate, used only by RAW mode, and applies it as a maximum when it builds overrides ([raw/capture.md](raw/capture.md#request-handler)). `manualFps` in `ExposureHandoff.kt` takes that maximum: today it picks the rate from the shutter alone, so a fast shutter could raise a 30 fps recording to 60. With no recording rate set, it works as today, so the CameraX video mode doesn't change.
+- In RAW mode the capabilities given to the coordinator, compiler and UI report no low-light boost, so the existing checks keep it out of every request and hide its control as on a phone without it. They report an ISO range that ends at the analog limit, and the digital gain range in place of the post-RAW boost range. The ISO panel, its sliders and `postRawSensitivityBoost` (100 = 1×) are reused as they are, with the top slider's description changed to Digital Gain. One function splits a total into analog ISO and digital gain, for the sliders in auto exposure and for the handoff into manual. The compiler combines the two again into the ISO it sends and leaves the boost key out; the coordinator passes the digital gain to `apply` beside the overrides ([raw/capture.md](raw/capture.md#iso-and-digital-gain)).
+- In RAW mode the frame rate always comes from its own slider, a maximum while framing and fixed while recording ([raw/capture.md](raw/capture.md#request-handler)). The coordinator is told when a recording runs and applies this whenever it builds overrides: slider changes, exposure handoffs and recovery alike. `manualFps` in `ExposureHandoff.kt`, which picks the rate from the shutter, is used only by the CameraX video mode, which doesn't change.
+- `CameraUiState` holds RAW mode's manual controls and settings apart from the CameraX video mode's, and `ManualControlsController` works on the active mode's ([raw/design.md](raw/design.md#raw-settings)).
 - The submission, failure, generation and handoff rules in [../camera-control.md](../camera-control.md) apply to both backends unchanged.
-
-## Tone curves move to C++
-
-- The curve math in `TonemapCurves` (BT.709, HLG, PQ with the BT.2100 reference OOTF (`PqReferenceOotf`) and BT.2390 EETF or hard clip, Apple Log, AE grey point anchoring) is ported to the native engine's `core/`. It is stateless and needs no GPU.
-- Kotlin calls it through a JNI function in `camera/processing/` that takes the packed `GammaSettings` and point count and returns the point array. `TonemapCurves` keeps its single-entry cache, so for video this runs only when the curve settings or the point count change, never per frame.
-- The RAW engine evaluates the same curve formulas analytically in `fp32` inside its Slang shaders (no lookup table; see [raw/color.md](raw/color.md#direction)), and the desktop harness can call the C++ functions directly to verify parity.
-- `camera/camera2` may call the `camera/processing` curve bridge; it still must not import CameraX, Compose or ViewModels.
-- Consequence: the CameraX video mode now needs the native library. `CameraViewModel` starts loading it off the main thread next to the CameraX warm-up, only with the real camera runtime, so the UI testbed never loads it. The first camera bind waits for the load. If loading fails, it's reported, RAW mode is unavailable, and the CameraX video mode works without custom tone curves: `CONTRAST_CURVE` is left out of `CameraCapabilities.gammaModes`, so the settings don't list it and `CameraRequestCompiler` sends no `TONEMAP_*` keys for it, as on a phone that doesn't support it.

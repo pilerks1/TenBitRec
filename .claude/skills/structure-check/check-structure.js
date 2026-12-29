@@ -21,6 +21,7 @@ const IMPORT_RULES = [
     ["camera/camera2/", /^import androidx\.lifecycle\.ViewModel/, "camera2 must not import ViewModels"],
     ["data/storage/", /^import androidx\.camera\./, "data/storage must not import CameraX"],
     ["engine/core/", /^#include\s*[<"](android\/|jni\.h)/, "engine/core must stay portable (no Android/JNI headers)"],
+    ["cpp/engine/", /^#include\s*[<"](\.\.\/)*desktop\//, "the engine must not include the desktop app"],
 ];
 
 function selectFiles(args) {
@@ -30,7 +31,7 @@ function selectFiles(args) {
     if (paths.length) files = git(`ls-files -co --exclude-standard -- ${paths.map((p) => `"${p}"`).join(" ")}`);
     else if (all) files = git("ls-files -co --exclude-standard");
     else files = [...git("diff --name-only HEAD"), ...git("ls-files --others --exclude-standard")];
-    return [...new Set(files)].filter((f) => fs.existsSync(path.join(root, f)));
+    return [...new Set(files)].filter((f) => !f.includes("third_party/") && fs.existsSync(path.join(root, f)));
 }
 
 // Replaces comments and string/char literal contents with spaces, keeping newlines and offsets.
@@ -43,7 +44,7 @@ function stripCode(src) {
         if (two === "//") end = src.indexOf("\n", i) === -1 ? src.length : src.indexOf("\n", i);
         else if (two === "/*") end = (src.indexOf("*/", i + 2) + 1 || src.length - 1) + 1;
         else if (three === '"""') end = (src.indexOf('"""', i + 3) + 1 || src.length - 2) + 2;
-        else if (src[i] === '"' || src[i] === "'") {
+        else if (src[i] === '"' || (src[i] === "'" && !/[0-9a-fA-F]/.test(src[i - 1] ?? ""))) { // 1'000 is a number
             const q = src[i];
             let j = i + 1;
             while (j < src.length && src[j] !== q && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
@@ -54,12 +55,43 @@ function stripCode(src) {
     return out;
 }
 
-// Returns block-bodied functions longer than FUN_MAX lines.
+// Returns functions longer than FUN_MAX lines.
 function longFunctions(src, ext) {
-    if (ext !== ".kt") return [];
     const code = stripCode(src);
+    const bodies = ext === ".kt" ? kotlinBodies(code) : nativeBodies(code);
     const lineAt = (pos) => code.slice(0, pos).split("\n").length;
-    const found = [];
+    return bodies
+        .map((f) => ({ name: f.name, line: lineAt(f.start), lines: lineAt(f.end) - lineAt(f.start) + 1 }))
+        .filter((f) => f.lines > FUN_MAX);
+}
+
+// C++ and Slang function definitions, as { name, start, end }. Walks the braces and looks inside
+// namespaces and types; every other block after a parameter list is a function body.
+function nativeBodies(code) {
+    const bodies = [];
+    const text = code.replace(/^[ \t]*#.*(\\\r?\n.*)*/gm, (s) => s.replace(/[^\n]/g, " ")); // preprocessor lines
+    let headStart = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === ";" || text[i] === "}") { headStart = i + 1; continue; }
+        if (text[i] !== "{") continue;
+        const head = text.slice(headStart, i);
+        const isScope = /^\s*(inline\s+)?namespace\b|\bextern\s*$/.test(head) || (/\b(class|struct|union|enum)\b/.test(head) && !head.includes("("));
+        if (isScope) { headStart = i + 1; continue; }
+        let end = i + 1;
+        for (let depth = 1; end < text.length && depth > 0; end++) { if (text[end] === "{") depth++; else if (text[end] === "}") depth--; }
+        const name = head.replace(/\[\[.*?\]\]|\[[^\]]*\]/gs, (s) => " ".repeat(s.length)).match(/([~\w:]+|operator\s*\S+?)\s*(<[^()]*>)?\s*\(/);
+        // A member initializer list may hold braces of its own; the body is the last block of the definition.
+        const next = text.slice(end).match(/^\s*(,|\{)/);
+        if (name && !next && !/=\s*$/.test(head)) bodies.push({ name: name[1], start: headStart + head.search(/\S/), end });
+        i = end - 1;
+        if (!next) headStart = end;
+    }
+    return bodies;
+}
+
+// Kotlin functions with a block body, as { name, start, end }.
+function kotlinBodies(code) {
+    const bodies = [];
     for (const m of code.matchAll(/\bfun\b[^(]*?(\w+)\s*\(/g)) {
         let i = m.index + m[0].length, depth = 1;
         while (i < code.length && depth > 0) { if (code[i] === "(") depth++; else if (code[i] === ")") depth--; i++; }
@@ -78,10 +110,9 @@ function longFunctions(src, ext) {
         if (body < 0) continue;
         let j = body + 1, braces = 1;
         while (j < code.length && braces > 0) { if (code[j] === "{") braces++; else if (code[j] === "}") braces--; j++; }
-        const lines = lineAt(j) - lineAt(m.index) + 1;
-        if (lines > FUN_MAX) found.push({ name: m[1], line: lineAt(m.index), lines });
+        bodies.push({ name: m[1], start: m.index, end: j });
     }
-    return found;
+    return bodies;
 }
 
 function main() {

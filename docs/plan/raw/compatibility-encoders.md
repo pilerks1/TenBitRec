@@ -1,123 +1,106 @@
-# RAW Mode: Compatibility Report, Engine and Encoders
+# RAW Mode: Compatibility Report, Encoders
 
 Status: planned, not implemented. Nothing in this doc exists in code yet; what the report shows today is in [../../app-structure.md](../../app-structure.md#compatibility-report).
 
-The second half of the compatibility report's RAW tab: tables 11–17, the GPU engine, memory, encoders, input and encoder input tiers, and video capture. Tables 1–10 are in [compatibility-tab.md](compatibility-tab.md), and the report's overall plan is in [../compatibility-report.md](../compatibility-report.md).
+The output side of the compatibility report: photo and video encoders, validation of what they write, whether developed frames can reach them without a copy, and video capture as a whole. The report's overall plan, including what a query and a test are and when they run, is in [../compatibility-report.md](../compatibility-report.md). Nothing here opens the camera.
 
 What the app does with the results is in the doc that owns each area: range and chroma location in [color-output.md](color-output.md), HEIC color tags and bit depth in [photo-output.md](photo-output.md), encoder tiers in [encoding.md](encoding.md#encoder-input-tiers).
 
-## 11. GPU engine
+## Encoders
 
-From one `describeDevice()` call into the engine. The same description gates RAW mode.
+All queries, through `RawEncoderCapabilities`. One group of rows per encoder in `MediaCodecList(REGULAR_CODECS).getCodecInfos()` for each type below. Aliases (`isAlias`) are skipped.
 
-| Entry | Source | Kind |
+| Type | Constant | Used for |
 | --- | --- | --- |
-| Vulkan instance and device API version | `vkEnumerateInstanceVersion`, `VkPhysicalDeviceProperties.apiVersion` | Static |
-| GPU name, vendor and device IDs, device type | `VkPhysicalDeviceProperties` | Static |
-| Driver ID, name, info and version, conformance version | `VkPhysicalDeviceDriverProperties` | Static |
-| Required features: 16-bit storage buffers, `shaderFloat16` | `VkPhysicalDevice16BitStorageFeatures`, `VkPhysicalDeviceShaderFloat16Int8Features` | Static |
-| Other useful features: `shaderInt16`, 8-bit storage | `VkPhysicalDeviceFeatures`, `VkPhysicalDevice8BitStorageFeatures` | Static |
-| Compute limits: workgroup size, count and invocations, shared memory size | `VkPhysicalDeviceLimits` | Static |
-| Buffer and memory limits: max storage buffer range, max allocation count, push constant size, storage buffer offset alignment, non-coherent atom size | `VkPhysicalDeviceLimits` | Static |
-| Timestamps: period, compute queue support, valid bits | `timestampPeriod`, `timestampComputeAndGraphics`, queue family `timestampValidBits` | Static |
-| Subgroups: size, supported operations and stages, size control | `VkPhysicalDeviceSubgroupProperties`, `VK_EXT_subgroup_size_control` | Static |
-| Memory heaps and types: device-local and host-visible, coherent and cached (unified memory check) | `VkPhysicalDeviceMemoryProperties` | Static |
-| Memory type chosen for the RAW and hand-off pool buffers: cached, and whether coherent (flush and invalidate needed) | Engine allocator | Static |
-| Memory budget support | `VK_EXT_memory_budget` | Static |
-| Compute queue families | `vkGetPhysicalDeviceQueueFamilyProperties` | Static |
-| Required feature: timeline semaphores | `VkPhysicalDeviceTimelineSemaphoreFeatures` | Static |
-| Extensions used now or later | `VK_KHR_16bit_storage`, `VK_KHR_shader_float16_int8`, `VK_KHR_driver_properties`, `VK_EXT_debug_utils`, `VK_KHR_timeline_semaphore`, `VK_EXT_memory_budget`, `VK_ANDROID_external_memory_android_hardware_buffer`, `VK_EXT_external_memory_host`, `VK_KHR_sampler_ycbcr_conversion`, `VK_EXT_queue_family_foreign` | Static |
-| Host pointer import: alignment the device requires | `VkPhysicalDeviceExternalMemoryHostPropertiesEXT.minImportedHostPointerAlignment` | Static |
-| Storage support for the formats the passes use | `vkGetPhysicalDeviceFormatProperties` per format | Static |
-| Pipeline cache: present on disk, size | Engine | Static |
-| All shader pipelines build on this driver | Engine, at device creation | Static |
-| CPU features | `getauxval(AT_HWCAP/AT_HWCAP2)`: FP16, dot product, I8MM, BF16, SVE, SVE2 | Static |
-| Engine probe: develop a synthetic RAW at the default size; time per pass and total; peak engine memory; slowest command-buffer batch (against the driver's GPU timeout) | Engine | Probe |
+| HEIC | `MIMETYPE_IMAGE_ANDROID_HEIC` | Photos |
+| HEVC | `MIMETYPE_VIDEO_HEVC` | Video; later, tiled photos on phones without a HEIC encoder |
+| APV | `MIMETYPE_VIDEO_APV` (36) | Later video |
+| AV1 | `MIMETYPE_VIDEO_AV1` | Later video |
+| AVIF | `MIMETYPE_IMAGE_AVIF` (34) | Later photos |
 
-## 12. Memory and queue
+| Entry | Call |
+| --- | --- |
+| Name, hardware or software, from the manufacturer | `MediaCodecInfo.getName`, `isHardwareAccelerated`, `isSoftwareOnly`, `isVendor` |
+| Profiles and levels, and whether any is 10-bit. Android has no 10-bit HEIC profile constant, so for HEIC only output validation settles bit depth | `CodecCapabilities.profileLevels` |
+| Input formats: 8-bit 4:2:0, 10-bit 4:2:0, 10-bit 4:2:2, surface, 10-bit RGB | `CodecCapabilities.colorFormats`: `COLOR_FormatYUV420Flexible`, `COLOR_FormatYUVP010` (33), `COLOR_FormatYUVP210` (36), `COLOR_FormatSurface`, `COLOR_Format32bitABGR2101010` (33) |
+| Sizes and alignment | `VideoCapabilities.getSupportedWidths`, `getSupportedHeights`, `getWidthAlignment`, `getHeightAlignment` |
+| The final output size after snapping ([frame-contract.md](frame-contract.md#crop-geometry)), and whether it is accepted | `VideoCapabilities.isSizeSupported` |
+| Frame rates at that size: allowed, and measured by the manufacturer | `getSupportedFrameRatesFor`, `getAchievableFrameRatesFor` |
+| Size and rate combinations the manufacturer guarantees | `getSupportedPerformancePoints` |
+| Bitrate range; bitrate modes; quality and complexity ranges | `getBitrateRange`; `EncoderCapabilities.isBitrateModeSupported`, `getQualityRange`, `getComplexityRange` |
+| Encoders that can run at once | `CodecCapabilities.getMaxSupportedInstances` |
+| Optional features: HLG and HDR editing, color changes while running, quantizer limits, detached surface | `CodecCapabilities.isFeatureSupported`: `FEATURE_HlgEditing` (35), `FEATURE_HdrEditing` (33), `FEATURE_DynamicColorAspects` (35), `FEATURE_QpBounds` (31), `FEATURE_DetachedSurface` (35) |
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Total and available RAM, low-memory threshold | `ActivityManager.getMemoryInfo` | Static |
-| Memory class, large memory class, low-RAM device | `ActivityManager` | Static |
-| Bytes per job: RAW, 8-bit and 10-bit hand-off images at the default size | Computed | Static |
-| Default queue byte budget, and how many photos fit | Engine budget rule ([engine.md](engine.md#job-queue-and-backpressure)) | Static |
+Software HEVC encoders are listed and never used ([encoding.md](encoding.md#licensing)).
 
-## 13. HEIC encoder
+## Output validation
 
-From `MediaCodecList` through `RawEncoderCapabilities`. One row group per encoder for `image/vnd.android.heic`.
+A test. It decides which output combinations may be offered, because an encoder can accept a setting and still write something else.
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Encoder name, canonical name, hardware-accelerated, software-only, vendor | `MediaCodecInfo` | Static |
-| Input color formats: `COLOR_FormatYUV420Flexible`, `COLOR_FormatYUVP010` (API 33+) | `CodecCapabilities.colorFormats` | Static |
-| Profiles: Main Still, Main, Main 10 (note: Android exposes no dedicated HEIC Main10 profile constant; check actual encoder profile levels and output bitstream bit depth) | `CodecCapabilities.profileLevels` | Static |
-| Supported widths and heights, width and height alignment, minimum size; default size supported | `VideoCapabilities` | Static |
-| Bitrate modes (constant quality), quality range, complexity range | `EncoderCapabilities` | Static |
-| Input layout for NV12 and P010: stride, slice height, plane row and pixel strides | `getInputFormat`, `getInputImage` | Probe |
-| Output grid: tile size, grid rows and columns | Output `MediaFormat` | Probe |
-
-## 14. Encode probe
-
-Runs during the **first-launch required scan** (encoder-only synthetic buffers, no camera opened; bounded execution with progress reporting and saved results; [../compatibility-report.md](../compatibility-report.md#the-probe-later-phase)). Final acceptance encodes a synthetic pattern at the **actual resolved output dimensions** (for example `4080 × 3060`), since small images can pass while full-size HEIC grid tiling, alignment, or buffer paths fail; small patterns are kept only for quick preliminary diagnostics. Runs for **8-bit SDR, 10-bit SDR, 10-bit HLG, 10-bit PQ, and 10-bit Apple Log** (transfer omitted), each where supported. All Probe.
-
-- **Apple Log transfer acceptance rule:** AOSP `ColorUtils` may default an omitted transfer to `TransferSMPTE170M` (SDR). Accept Apple Log only when the encoded transfer is **unspecified (ISO transfer code `2`)** or **absent** (with other required metadata preserved); reject BT.709/SDR, HLG, and PQ.
+Encodes a synthetic pattern through the real `StillHeifEncoder` (and, with M6, `RawVideoEncoder`) at the **real output size** (for example 4080 × 3060), since a small image can pass where a full-size one fails on tiling or alignment. One run each for **8-bit SDR, 10-bit SDR, 10-bit HLG, 10-bit PQ and 10-bit Apple Log** (transfer left out), where the encoder lists the input format. It has a time limit, reports progress, and saves each result.
 
 | Entry | How |
 | --- | --- |
-| Encode and mux succeeded; time; file size | `StillHeifEncoder` |
-| Color tags read back: primaries, transfer, matrix, range | `MediaExtractor` track keys **and** direct binary parsing of the HEIF `colr` (`nclx`) box and its association with the primary item (do not trust `MediaExtractor` alone) |
-| Bit depth and full-range flag read back | Direct HEVC SPS/VUI bitstream inspection (`bit_depth_luma_minus8`, `video_full_range_flag`, colour description) |
-| Effective chroma sample location | Direct HEVC VUI `chroma_sample_loc_type` inspection (plus chroma-edge test pattern decode); passed into the engine's Y′CbCr output stage |
-| Rotation read back | Track `KEY_ROTATION` and HEIF `irot` |
-| EXIF item present (flag `16` accepted), and fields read back | `ExifInterface` on the file |
+| Input buffer layout: strides, slice height | `MediaCodec.getInputFormat`, `getInputImage` |
+| Encoded and written; time; file size | The real encoder and `MediaMuxer` |
+| Tile size and grid | Output `MediaFormat`: `KEY_TILE_WIDTH`, `KEY_TILE_HEIGHT`, `KEY_GRID_COLUMNS`, `KEY_GRID_ROWS` |
+| Color tags: primaries, transfer, matrix, range | `MediaExtractor.getTrackFormat` **and** the file's own `colr` (`nclx`) box and its link to the main image. `MediaExtractor` alone isn't trusted |
+| Bit depth and full-range flag | The HEVC sequence header: `bit_depth_luma_minus8`, `video_full_range_flag`, color description |
+| Real 10-bit precision | Decode a fine ramp and count its steps ([color-output.md](color-output.md#output-color-description)) |
+| Chroma sample location, given to the engine's output stage | `chroma_sample_loc_type` in the sequence header, and a decoded chroma edge |
+| Rotation | `KEY_ROTATION` and HEIF `irot` |
+| EXIF present and readable | `ExifInterface` |
 
-## 15. Later formats and fallbacks
+- **Apple Log:** Android may fill in an omitted transfer with SDR (`TransferSMPTE170M`). Accepted only when the encoded transfer is unspecified (ISO code `2`) or absent with the other tags kept. BT.709/SDR, HLG and PQ are rejected.
+- **A combination that fails or hasn't run** isn't offered ([design.md](design.md#settings-policy-raw-mode-exceptions)).
 
-Listed so the later options can be judged per device. All Static.
+## Zero-copy output
 
-| Entry | Source | Used for |
+Whether the engine can write straight into the encoder's own buffers. The tiers are defined in [encoding.md](encoding.md#encoder-input-tiers): YUV hardware buffer (1), RGB through `ImageWriter` (2), RGB through the block model (3) and the copy (4). HEIC is checked for tiers 1 and 4; the video encoders for all four. The encoder needs no camera, so these results are final.
+
+### Queries
+
+| Entry | Call |
+| --- | --- |
+| The phone can allocate the buffer for GPU writing and video encoding: `YCBCR_P010` (33), `YCBCR_420_888`, `RGBA_1010102`, `RGBA_8888`, and `YCBCR_P210` (36) for APV | `HardwareBuffer.isSupported` with `USAGE_GPU_COLOR_OUTPUT` and `USAGE_VIDEO_ENCODE`; again with `USAGE_GPU_DATA_BUFFER` |
+| Vulkan can write each format, as a storage image and as a color attachment: `G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16`, `G8_B8R8_2PLANE_420_UNORM`, their planes (`R10X6`, `R10X6G10X6`, `R8`, `R8G8`), `A2B10G10R10_UNORM_PACK32`, `R8G8B8A8_UNORM` | `vkGetPhysicalDeviceFormatProperties` |
+| The same for an imported hardware buffer | `vkGetPhysicalDeviceImageFormatProperties2` with `VkPhysicalDeviceExternalImageFormatInfo` |
+| Tier 4: the encoder takes buffers in ordinary memory | Input formats above |
+
+### Import test
+
+Gets a buffer the way each tier would, imports it and writes one color. Lands with M3.
+
+| Entry | Call |
+| --- | --- |
+| Tiers 1 and 2: the encoder's input surface accepts each buffer format and dataspace (SDR, HLG, PQ) | `MediaCodec.createInputSurface`; `ImageWriter.Builder` (33): `setHardwareBufferFormat`, `setDataSpace`, `setUsage` |
+| Tiers 1 and 2: the buffer it hands out | `ImageWriter.dequeueInputImage`, `Image.getHardwareBuffer`, `Image.getFence` (33) |
+| Tiers 1 and 3: the encoder starts in block mode and accepts the engine's buffer | `MediaCodec.CONFIGURE_FLAG_USE_BLOCK_MODEL`, `MediaCodec.QueueRequest.setHardwareBuffer` |
+| What the buffer is to Vulkan, and whether it imports | `vkGetAndroidHardwareBufferPropertiesANDROID`, `vkAllocateMemory` with `VkImportAndroidHardwareBufferInfoANDROID` |
+| The engine can write it: each plane (tier 1), or as a color attachment (tiers 2 and 3) | One clear, then a CPU or decoder read-back |
+
+A pass here means **Possible**, not usable. The round trip decides.
+
+### Round trip
+
+For each tier that is possible, at each bit depth and dataspace the encoder offers. Tier 2 lands with M6 if M6 uses it; the rest is later work.
+
+| Entry | How |
+| --- | --- |
+| Decoded values match | Encode a grey ramp, color bars and near-black and near-white codes, decode with `MediaCodec`, compare. Shows whether bit depth, matrix, range and transfer were really kept |
+| Tags match | As in output validation |
+| Frames per second, against the copy tier | Encode a few seconds of synthetic frames at the output size, untimed by any display or camera |
+| Encoder tier chosen, per encoder | `ProcessingTierSelector` |
+
+## Video capture
+
+Whether RAW mode can record, and the first reason it can't. The conditions are in [design.md](design.md#device-support).
+
+| Entry | Kind | Call |
 | --- | --- | --- |
-| Hardware HEVC video encoders with Main 10 and P010 | `MediaCodecList` (`video/hevc`) | HEIC tiling fallback on phones without a HEIC encoder |
-| Hardware AVIF / AV1 encoders, 10-bit | `MediaCodecList` (`image/avif`, `video/av01`) | Later AVIF output |
-| Hardware APV encoders | `MediaCodecList` (`video/apv`, API 36+) | Later formats, video in RAW mode |
-| AV1 and JPEG XL software options | Bundled libraries (none yet) | "Beyond 10 bits" ([photo-output.md](photo-output.md#beyond-10-bits-later)) |
+| Highest frame rate per RAW format and size | Query | [RAW formats and streams](compatibility-tab.md#raw-formats-and-streams) |
+| A hardware 10-bit encoder accepts the exact size, rate, profile and bitrate together | Query | `VideoCapabilities.areSizeAndRateSupported`, `CodecCapabilities.isFormatSupported` with the full `MediaFormat` |
+| Audio clock that matches the camera's | Query | `SENSOR_INFO_TIMESTAMP_SOURCE`: `REALTIME` → `TIMEBASE_BOOTTIME`, `UNKNOWN` → `TIMEBASE_MONOTONIC` |
+| Highest frame rate: the lower of the camera's and the encoder's | Computed | The entries above |
 
-## 16. Input and encoder input tiers
-
-The tiers are defined in [engine.md](engine.md#input-tiers) (input) and [encoding.md](encoding.md#encoder-input-tiers) (encoder input), ranked by efficiency, each with a copy fallback that needs no probe. A tier that fails or can't be probed isn't used, and the reason is shown.
-
-**Input tiers.** Run for each RAW format the camera lists, at the default size, on a live image from the real reader.
-
-| Entry | Source | Kind |
-| --- | --- | --- |
-| A reader with GPU read usage can be created for the format | `ImageReader.Builder.setUsage` / `AImageReader_newWithUsage` | Probe |
-| Tier 1: the RAW image's hardware buffer imports into Vulkan in a form the shader can read raw (a VkFormat, or a `BLOB` buffer), not only as an external format; the reported format, external format and memory types | `vkGetAndroidHardwareBufferPropertiesANDROID`, `AHardwareBuffer_describe` | Probe |
-| Tier 2: the plane's address meets the alignment, and imports as a `VkBuffer` | `vkGetMemoryHostPointerPropertiesEXT`, then the import | Probe |
-| Tier 1 and 2: the GPU reads the same values the CPU sees (a checksum over the plane, computed on both sides) | Engine | Probe |
-| Tier 3 (copy): copy-in time for the format | Engine | Probe |
-| Input tier chosen | `ProcessingTierSelector` | Probe |
-
-**Encoder input tiers.** Static entries for every encoder below; probes for the HEIC encoder (photos, tiers 1 and 4) and, for video, the hardware HEVC Main10, APV and AV1 encoders (tiers 1–4).
-
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Hardware buffers allocatable with GPU write and video-encode usage: `YCBCR_P010`, NV12 (`YCBCR_420_888`), `RGBA_1010102`, `RGBA_8888` | `HardwareBuffer.isSupported` | Static |
-| Vulkan format support for those buffers: storage and color-attachment usage for the two-plane formats and their per-plane views (`G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16`, `G8_B8R8_2PLANE_420_UNORM`), and color attachment for `A2B10G10R10_UNORM_PACK32` and `R8G8B8A8_UNORM` | `vkGetPhysicalDeviceFormatProperties`, `vkGetPhysicalDeviceImageFormatProperties2` with `VkPhysicalDeviceExternalImageFormatInfo` | Static |
-| `ImageWriter` on the encoder's input surface accepts each hardware buffer format and dataspace (SDR, HLG, PQ) | `ImageWriter.Builder` (`setHardwareBufferFormat`, `setDataSpace`, `setUsage`) | Probe |
-| Tier 1: a P010 or NV12 buffer dequeued from that `ImageWriter` imports into Vulkan and each plane can be written; the encoder accepts it, including any vendor-compressed layout | Engine, `ImageWriter` | Probe |
-| Tier 1, block model: the codec configured with `CONFIGURE_FLAG_USE_BLOCK_MODEL` accepts the engine's own P010 or NV12 buffer through `setHardwareBuffer`, and Vulkan can write it | `MediaCodec`, engine | Probe |
-| Tier 2: an `RGBA_1010102` or `RGBA_8888` buffer dequeued from that `ImageWriter` imports as a color attachment and can be rendered into | Engine, `ImageWriter` | Probe |
-| Tier 3: the block-model codec accepts an RGBA hardware buffer | `MediaCodec`, engine | Probe |
-| Round trip, for each tier that passed, at each bit depth and dataspace the encoder offers: encode a test pattern (grey ramp, color bars, near-black and near-white codes), decode it, and compare the decoded values. Shows whether the encoder kept the bit depth and honored the declared dataspace (matrix, range and transfer), not only whether it wrote the tags | `MediaCodec` encoder and decoder | Probe |
-| Tags read back from the round trip: `colr`/VUI primaries, transfer, matrix, range, `video_full_range_flag`, and `chroma_sample_loc_type` | `MediaExtractor` track format **and** direct SPS/VUI bitstream parser | Probe |
-| Encoder tier chosen, per encoder | `ProcessingTierSelector` | Probe |
-
-## 17. Video capture
-
-| Entry | Source | Kind |
-| --- | --- | --- |
-| For each RAW format and size, whether its minimum frame duration and stall duration allow 30 and 60 fps | Table 3 | Static |
-| Sustained RAW stream: a preview + RAW session with a repeating request at 30 and at 60 fps, for each format at the largest size whose minimum frame duration allows that rate; delivered frame rate, dropped frames and buffer losses over a few seconds | Real `camera/direct/` session code | Probe |
-| Timestamp source, `REALTIME` or `UNKNOWN`, and the audio clock it is matched with | `SENSOR_INFO_TIMESTAMP_SOURCE` | Static |
-| Hardware video encoders for video in RAW mode, with 10-bit profiles and maximum size and frame rate: HEVC Main10, APV 422-10, AV1 10-bit | `MediaCodecList`, `VideoCapabilities.getSupportedFrameRatesFor` | Static |
+What the camera really sustains, and how fast the engine develops, come from the later [camera probe](../compatibility-camera-probe.md#sustained-raw-stream).

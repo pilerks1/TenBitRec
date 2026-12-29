@@ -8,7 +8,7 @@ How RAW mode owns Camera2 directly: who owns the camera, the session, the RAW st
 
 **The active mode owns the camera completely, and the other mode owns nothing.** While RAW mode is active, CameraX can't open, bind, reopen or send anything to the camera; in the CameraX video mode, the Camera2 RAW pipeline can't either.
 
-`CameraXSessionManager` and `Camera2RawSessionManager` implement one interface, `CameraSessionManager` (`camera/control/`): bind, update rotation, and `deactivate()`, which gives the camera up completely, returns once it's confirmed closed, and leaves the manager able to bind again later. It is separate from today's `CameraXSessionManager.release()`, which cancels the manager's coroutine scope for good and is still called only when the ViewModel is cleared. `CameraBindingController` holds the active one and sends every bind, lifecycle, rotation and control event only to it.
+`CameraXSessionManager` and `Camera2RawSessionManager` implement one interface, `CameraSessionManager` (`camera/control/`): bind, update rotation, and `deactivate()`, which gives the camera up completely, returns once it's confirmed closed, and leaves the manager able to bind again later. It is separate from today's `CameraXSessionManager.release()`, which cancels the manager's coroutine scope for good and is still called only when the ViewModel is cleared. `CameraBindingController` holds the active one and sends every bind, lifecycle, rotation and control event only to it. The two share no session: whether the camera is ready, and what it can do, come only from the active manager. Today readiness comes from CameraX's zoom state (`CameraZoomState.isReady`), which RAW mode never sets.
 
 **An inactive manager holds** no camera, session or bound use case, no lifecycle observer, no saved bind request, no pending bind job, and no attachment to `CameraControlCoordinator` or telemetry. It has nothing left to reconnect with. The CameraX library itself may stay initialized, because an unbound provider doesn't hold the camera.
 
@@ -39,8 +39,8 @@ How RAW mode owns Camera2 directly: who owns the camera, the session, the RAW st
 
 ### Session and lifecycle
 
-- `CaptureConfiguration` gains the capture mode (CameraX video or RAW) and, for RAW mode, the RAW format, the RAW size and the preview dynamic range, so `CameraBindingController`'s existing comparison sees every change that needs a rebind. A mode change is a session change and follows Camera ownership above.
-- The rebind rule is the same as today: rebind only when the session configuration differs. In RAW mode that means the RAW stream's format or size, or the preview dynamic range. Taking a photo or starting and stopping a recording never rebinds.
+- `RawCaptureConfiguration` holds the RAW format, the RAW size and the preview dynamic range. `CameraBindingController` compares it in RAW mode, and `CaptureConfiguration` in the CameraX video mode, so a setting of one mode never rebinds the other. A mode change is a session change and follows Camera ownership above.
+- The rebind rule is the same as today: rebind only when the session configuration differs. In RAW mode that means the RAW stream's format or size, or the preview dynamic range. Changing the frame rate, taking a photo or starting and stopping a recording never rebinds.
 - Mode switches take a camera close and reopen (roughly half a second to a second).
 - `Camera2RawSessionManager` opens the `CameraDevice`, creates the session (preview output + the RAW output, which is the native `AImageReader`'s surface), and runs Camera2 callbacks on its own handler thread, never on main. Each repeating-request result is wrapped in `CameraFrameMetadata` and given to `CameraResultReader` and `TelemetryCoordinator`, exactly as the CameraX repeating-capture callback does now. A result whose request included the RAW target is also packed (the fields the frame descriptor needs) and sent to the native frame loop in one small call ([engine.md](engine.md#capture-input)).
 - The app owns the `CameraDevice` and session here, so it also closes them: on lifecycle stop, on rebind, and on mode switch. Closing ends the generation, as with CameraX. Queued photos keep processing. A recording in progress stops, and its file is finalized in the background after the session closes, never on the main thread ([encoding.md](encoding.md#video-encoder-audio-and-muxing)).
@@ -52,7 +52,7 @@ How RAW mode owns Camera2 directly: who owns the camera, the session, the RAW st
 The session takes a list of RAW streams, each with its format, size and sensor pixel mode. The first version's list has one entry, shared by photos and video: phones usually allow only one (`REQUEST_MAX_NUM_OUTPUT_RAW`), and one stream keeps the shutter and recording instant. A second entry, for full-resolution RAW, comes later on phones that support it (see Resolution).
 
 - **Format and size** come from `RawSettings` ([design.md](design.md#raw-settings)): `RAW_SENSOR`, `RAW10`, `RAW12` or `RAW14` (where the platform defines `ImageFormat.RAW14`), at a size camera 0 lists. The default is `RAW_SENSOR` at the largest size in the default (binned) list, the only size the first version offers. Changing either rebinds.
-- **Frame rate.** The stream's minimum frame duration at that format and size (`getOutputMinFrameDuration`) bounds the video frame rate; the compatibility report shows it per format and size, and a probe measures what a preview + RAW session actually sustains.
+- **Frame rate.** The stream's minimum frame duration at that format and size (`getOutputMinFrameDuration`) sets the top of the frame rate slider ([kotlin-integration.md](kotlin-integration.md#frame-rate-slider)); the compatibility report shows it per format and size, and the later camera probe measures what a preview + RAW session actually sustains.
 - **Idle.** The repeating request targets only the preview, so no RAW frames are delivered or processed. The configured stream still counts: Android limits every request in a session by the slowest configured stream, so where RAW runs at 30 fps at most, so does the preview, even while framing. Its effect on power is a device check.
 - **Photo.** One capture request per frame in the set, one in the first version, targets the preview and the RAW stream ([capture.md](capture.md#photo-capture)).
 - **Recording.** The repeating request has the RAW target until recording stops ([capture.md](capture.md#recording-capture)). No session rebuild, so recording starts at once.
@@ -128,17 +128,19 @@ Rotation must stay as smooth as it is now, and it does, for the same reasons:
 
 ## Device checks
 
-On both S24 variants (Snapdragon and Exynos):
+On the S24:
 
 1. Camera 0 delivers RAW from the default lens throughout: `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID` doesn't change with a close subject or in low light.
 2. Framing: the preview, the photo and the video have the same framing at 1×. With the later zoom milestone, also at 2× and the maximum zoom.
 3. Recording: a preview + RAW session sustains the chosen frame rate at the chosen format and size for 10 minutes, with dropped frames counted; starting and stopping never rebinds.
 4. Rotation during a recording leaves the recording's orientation unchanged and the preview smooth.
-5. Changing every control during a recording never drops the RAW stream, and every exposure handoff completes without timing out. The frame rate holds except for the cases in [capture.md](capture.md#request-handler).
-6. Ownership: switch modes both ways, then leave and return to the app in each mode; only the active mode's client appears in `adb shell dumpsys media.camera`.
-7. Tap to meter hits the tapped spot in every display rotation, including upside down, and continuous AF refocuses there without a trigger.
-8. Switching modes repeatedly and quickly, and leaving the app right after the shutter, leaves no open camera, no stuck photo count and no running service.
-9. Preview frame rate and power while framing, with the RAW stream configured and without it.
+5. Changing every control during a recording never drops the RAW stream, and every exposure handoff completes without timing out. The frame rate stays constant throughout.
+6. Starting a recording in a dim scene, with the camera's AE at a shutter longer than one frame: the preview doesn't pause, AE comes within one frame inside 1 second, and with Wait For Exposure on no recorded frame is longer.
+7. Digital gain with the ISO slider at the analog limit: the preview and the photo have the same brightness, and the RAW's own level doesn't change with the gain.
+8. Ownership: switch modes both ways, then leave and return to the app in each mode; only the active mode's client appears in `adb shell dumpsys media.camera`.
+9. Tap to meter hits the tapped spot in every display rotation, including upside down, and continuous AF refocuses there without a trigger.
+10. Switching modes repeatedly and quickly, and leaving the app right after the shutter, leaves no open camera, no stuck photo count and no running service.
+11. Preview frame rate and power while framing, with the RAW stream configured and without it.
 
-Preview device checks are in [preview.md](preview.md#device-checks); encoding device checks are in [encoding.md](encoding.md). The frame rate in check 3 is also measured by the compatibility report's RAW tab ([compatibility-tab.md](compatibility-tab.md)).
+Preview device checks are in [preview.md](preview.md#device-checks); encoding device checks are in [encoding.md](encoding.md). The frame rate in check 3 is also measured by the compatibility report's later camera probe ([../compatibility-camera-probe.md](../compatibility-camera-probe.md#sustained-raw-stream)).
 

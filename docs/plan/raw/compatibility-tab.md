@@ -1,143 +1,141 @@
-# RAW Mode: Compatibility Report Tab
+# RAW Mode: Compatibility Report, Camera
 
 Status: planned, not implemented. Nothing in this doc exists in code yet; what the report shows today is in [../../app-structure.md](../../app-structure.md#compatibility-report).
 
-The new RAW tab of the compatibility screen: RAW mode from end to end, photos and video. The report's overall plan (tabs, kinds of entries, the probe, where the code goes, manual checks, order of work) is in [../compatibility-report.md](../compatibility-report.md).
+The camera side of the compatibility report's RAW tab: whether RAW mode is available, and everything the phone says about its RAW frames. The report's overall plan is in [../compatibility-report.md](../compatibility-report.md). The rest of the RAW tab is in [compatibility-gpu.md](compatibility-gpu.md) and [compatibility-encoders.md](compatibility-encoders.md).
 
-Tables 1–10, the camera and capture side, are here. Tables 11–17 (GPU engine, memory, encoders, tiers, video capture) are in [compatibility-encoders.md](compatibility-encoders.md). Tables are in pipeline order. Every Camera2 entry reads the selected camera. What the app does with each result, such as the fallback when a key is missing, is in the doc that owns that area, mainly [color.md](color.md) for the color and shading metadata.
+Every entry here is a query, and none opens the camera. A key in capitals is read with `CameraCharacteristics.get`, once per camera. A number in parentheses is the API level needed above 30. What the app does with a value, or without it, is in the doc that owns that area, mainly [color.md](color.md).
 
-## 1. RAW mode support (summary)
+## RAW mode support (summary)
 
-The same result the app uses to offer RAW mode, with the reason when it's unavailable.
+The same result the app uses to offer RAW mode, from `RawModeSupport`: Available, or the first failing reason.
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Camera 0 is back-facing and lists RAW, with a RAW size | `LENS_FACING`, `REQUEST_AVAILABLE_CAPABILITIES`, `SCALER_STREAM_CONFIGURATION_MAP` | Static |
-| GPU engine: device created with the required features | `describeDevice()` | Static |
-| HEIC hardware encoder | `RawEncoderCapabilities` | Static |
-| 10-bit output: API 33+, a 10-bit HEIC profile, and P010 input | `RawEncoderCapabilities` | Static |
-| Result: Available, or Unavailable with the first failing reason | `RawModeSupport` | Static |
-| Video capture: a RAW format and size whose minimum frame duration allows a video frame rate (table 3), a hardware 10-bit video encoder that accepts that exact size, rate, profile and bitrate (table 17), and, once probed, a sustained stream; Available or Unavailable with the first failing reason. Photos don't depend on it | `RawModeSupport` | Static, and Probe for the sustained stream |
+| Entry | Source |
+| --- | --- |
+| Camera 0 faces back, lists the RAW capability, and has a RAW size | `LENS_FACING`, `REQUEST_AVAILABLE_CAPABILITIES`, `SCALER_STREAM_CONFIGURATION_MAP` |
+| The GPU meets the engine's baseline | [GPU description](compatibility-gpu.md#gpu-description) |
+| A hardware HEIC encoder accepts the output size | [Encoders](compatibility-encoders.md#encoders) |
+| 10-bit photos: Android 13, 10-bit input, and output validation passed | [Output validation](compatibility-encoders.md#output-validation) |
+| Zero copy in, per RAW format: tier 1, tier 2, or copy only | [Zero-copy input](compatibility-gpu.md#zero-copy-input) |
+| Zero copy out, per encoder: tier 1, 2, 3, or copy only | [Zero-copy output](compatibility-encoders.md#zero-copy-output) |
+| Recording, with its highest frame rate by the reported limits. Photos don't depend on it | [Video capture](compatibility-encoders.md#video-capture) |
 
-## 2. Camera selection and zoom
+Zero copy never affects whether RAW mode is available, because the copy tiers always work.
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Camera RAW mode uses: id 0, and its default lens | `CameraCatalog` | Static |
-| Later, with RAW zoom: zoom range in RAW mode, camera 0's `CONTROL_ZOOM_RATIO_RANGE` capped by the encoder's minimum photo size | `CameraCatalog`, `RawEncoderCapabilities` | Static |
-| Later, with RAW zoom: photo size at 1×, 2× and maximum zoom, and for each video output size the zoom it allows with no upscaling | Crop geometry rules | Static |
-| Later, with lens switching: multi-resolution RAW entries (physical ID, size) | `SCALER_MULTI_RESOLUTION_STREAM_CONFIGURATION_MAP` (API 31+) | Static |
+## RAW formats and streams
 
-## 3. RAW streams and sessions
+One row per format and size, in both the default and the maximum-resolution mode.
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| RAW formats listed: `RAW10`, `RAW12`, `RAW14` (where the platform defines `ImageFormat.RAW14`), `RAW_SENSOR` (16-bit container), `RAW_PRIVATE` (vendor layout, not used); output sizes for each | `SCALER_STREAM_CONFIGURATION_MAP` | Static |
-| Sensor bit depth (10, 12, 14 or 16 bits), and the smallest listed format that holds it | `SENSOR_INFO_WHITE_LEVEL` (for example 1023 → 10-bit, 16383 → 14-bit) | Static |
-| Default RAW size and bytes per frame for each listed format | Largest default-mode size; × 2 for `RAW_SENSOR`, × 1.25 for `RAW10`, × 1.5 for `RAW12`, × 1.75 for `RAW14` | Static |
-| Preview-only frame rate in a RAW session: the slowest minimum frame duration among the configured preview and RAW streams, for each RAW format and size | `getOutputMinFrameDuration` | Static |
-| Preview + RAW frame rate: the same limit plus the RAW stream's stall duration, which applies only when RAW is targeted; whether it reaches 24, 30 and 60 fps. The measured rate is in table 17 | `getOutputMinFrameDuration`, `getOutputStallDuration` | Static |
-| Full-resolution RAW sizes (later, non-binned) and binning factor | `SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION`, `SENSOR_INFO_BINNING_FACTOR` (API 31+) | Static |
-| `ULTRA_HIGH_RESOLUTION_SENSOR`, `REMOSAIC_REPROCESSING` capabilities | `REQUEST_AVAILABLE_CAPABILITIES` | Static |
-| Maximum RAW streams at once | `REQUEST_MAX_NUM_OUTPUT_RAW` | Static |
-| Mandatory stream combinations that include RAW with a preview, and the 10-bit ones | `SCALER_MANDATORY_STREAM_COMBINATIONS`, `SCALER_MANDATORY_TEN_BIT_OUTPUT_STREAM_COMBINATIONS` (API 33+) | Static |
-| Preview + RAW session supported, for each preview dynamic range (SDR, HLG10, …) | `CameraDeviceSetup.isSessionConfigurationSupported` (API 35+); otherwise the probe | Static or Probe |
-| `CROPPED_RAW` stream use case | `SCALER_AVAILABLE_STREAM_USE_CASES` | Static |
+| Entry | Call |
+| --- | --- |
+| Formats: `RAW_SENSOR` (16-bit), `RAW10`, `RAW12`, `RAW14` (37), and `RAW_PRIVATE` (the manufacturer's own layout, never used) | `StreamConfigurationMap.getOutputFormats` |
+| Sizes | `getOutputSizes(format)`, `getHighResolutionOutputSizes(format)` |
+| Size suits a DNG: it equals the pixel array or the pre-correction active array, the only two `DngCreator` accepts | Compared with the sensor sizes below |
+| Fastest frame rate in a RAW session: the slower of the preview's and the RAW stream's minimum frame duration, and whether it reaches 24, 30, 48 and 60 fps. This is the top of the frame rate slider at that format and size ([kotlin-integration.md](kotlin-integration.md#frame-rate-slider)), from the same code | `getOutputMinFrameDuration`, for the RAW size and for the preview size of `SurfaceHolder.class` |
+| Frame rates usable with the camera's AE: the listed fixed rates up to that limit | `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` |
+| Slowest frame rate, with manual exposure | `SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_MAX_FRAME_DURATION` |
+| Pause added when RAW is captured | `getOutputStallDuration` |
+| Bytes per frame, and GB/s at 30 and 60 fps | Size × 2 (`RAW_SENSOR`), 1.25 (`RAW10`), 1.5 (`RAW12`) or 1.75 (`RAW14`) |
+| Real bit depth, and the smallest listed format that holds it | `SENSOR_INFO_WHITE_LEVEL` (1023 → 10-bit, 4095 → 12-bit, 16383 → 14-bit) |
+| Non-binned RAW: sizes, and pixels combined in the default mode | `SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION` (31), `SENSOR_INFO_BINNING_FACTOR` (31) |
+| Full-resolution capabilities | `REQUEST_AVAILABLE_CAPABILITIES`: `ULTRA_HIGH_RESOLUTION_SENSOR`, `REMOSAIC_REPROCESSING` (31) |
+| Cropped RAW (later in-sensor zoom) | `SCALER_AVAILABLE_STREAM_USE_CASES` (33): `CROPPED_RAW` (34) |
+| RAW from several lenses in one stream (later) | `SCALER_MULTI_RESOLUTION_STREAM_CONFIGURATION_MAP` (31) |
 
-## 4. Sensor and CFA
+## RAW sessions
 
-These fill `SensorProfile` ([frame-contract.md](frame-contract.md#sensorprofile-per-camera-and-sensor-pixel-mode-sent-at-session-start)).
+| Entry | Call |
+| --- | --- |
+| Most RAW streams at once | `REQUEST_MAX_NUM_OUTPUT_RAW` |
+| Combinations with RAW that Android guarantees, with their preview limits | `SCALER_MANDATORY_STREAM_COMBINATIONS`, `SCALER_MANDATORY_TEN_BIT_OUTPUT_STREAM_COMBINATIONS` (33), `SCALER_MANDATORY_MAXIMUM_RESOLUTION_STREAM_COMBINATIONS` (31) |
+| Preview + RAW accepted, for each RAW format and preview dynamic range | `CameraDeviceSetup.isSessionConfigurationSupported` (35), below |
+| Zoom and stabilization available in that session | `CameraDeviceSetup.getSessionCharacteristics` (35) |
+| One request can target both streams | `DynamicRangeProfiles.getProfileCaptureRequestConstraints` (33) is empty or includes `STANDARD` |
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| CFA layout (RGGB, GRBG, GBRG, BGGR, RGB, mono, NIR) | `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT` | Static |
-| Pixel array, pre-correction active array, active array (and their maximum-resolution versions) | `SENSOR_INFO_PIXEL_ARRAY_SIZE`, `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE`, `SENSOR_INFO_ACTIVE_ARRAY_SIZE`, `*_MAXIMUM_RESOLUTION` | Static |
-| Physical sensor size | `SENSOR_INFO_PHYSICAL_SIZE` | Static |
-| White level (static) | `SENSOR_INFO_WHITE_LEVEL` | Static |
-| Black level pattern (static, per CFA channel) | `SENSOR_BLACK_LEVEL_PATTERN` | Static |
-| Optical black regions | `SENSOR_OPTICAL_BLACK_REGIONS` | Static |
-| Lens shading already applied to RAW | `SENSOR_INFO_LENS_SHADING_APPLIED` | Static |
-| Sensitivity range, max analog sensitivity, post-RAW boost range | `SENSOR_INFO_SENSITIVITY_RANGE`, `SENSOR_MAX_ANALOG_SENSITIVITY`, `CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE` | Static |
-| Exposure range and max frame duration | `SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_MAX_FRAME_DURATION` | Static |
-| `MANUAL_SENSOR`, `READ_SENSOR_SETTINGS` capabilities | `REQUEST_AVAILABLE_CAPABILITIES` | Static |
+**Session check without opening the camera,** where `CameraManager.isCameraDeviceSetupSupported` is true:
 
-## 5. Color calibration
+1. `CameraManager.getCameraDeviceSetup("0")`.
+2. Preview: `OutputConfiguration(size, SurfaceHolder.class)` with `setDynamicRangeProfile`. RAW: `OutputConfiguration(format, size)` (35), which needs no reader.
+3. A `SessionConfiguration` with both, and its session parameters set from `CameraDeviceSetup.createCaptureRequest`.
+
+Below API 35, or where that isn't true, both `CameraDeviceSetup` entries are Not Reported until the later [camera probe](../compatibility-camera-probe.md#raw-capture) fills in the first one from an open camera. Everything else in this doc works from API 30 unless its number says otherwise.
+
+## Sensor
+
+These fill `SensorProfile` ([frame-contract.md](frame-contract.md)).
+
+| Entry | Call |
+| --- | --- |
+| Color filter layout | `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT` |
+| Pixel array, pre-correction active array, active array, each also at maximum resolution (31) | `SENSOR_INFO_PIXEL_ARRAY_SIZE`, `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE`, `SENSOR_INFO_ACTIVE_ARRAY_SIZE`, `..._MAXIMUM_RESOLUTION` |
+| Physical size, and the size of one pixel | `SENSOR_INFO_PHYSICAL_SIZE` ÷ pixel array |
+| White level; black level per color | `SENSOR_INFO_WHITE_LEVEL`, `SENSOR_BLACK_LEVEL_PATTERN` |
+| Optical black regions | `SENSOR_OPTICAL_BLACK_REGIONS` |
+| Lens shading already applied to RAW | `SENSOR_INFO_LENS_SHADING_APPLIED` |
+| ISO range, **maximum analog ISO**, and the gain above it | `SENSOR_INFO_SENSITIVITY_RANGE`, `SENSOR_MAX_ANALOG_SENSITIVITY` |
+| The gain check can run: twice the analog limit is within the ISO range | [calibration.md](calibration.md#gain-check) |
+| Saved calibration: none, gain check or full; date; missing gain at the highest ISO | [calibration.md](calibration.md) |
+| Post-RAW boost range | `CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE` |
+| Shutter range, longest frame | `SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_MAX_FRAME_DURATION` |
+| Manual sensor control, sensor settings readable | `REQUEST_AVAILABLE_CAPABILITIES`: `MANUAL_SENSOR`, `READ_SENSOR_SETTINGS` |
+| Test patterns | `SENSOR_AVAILABLE_TEST_PATTERN_MODES` |
+
+## Color calibration
 
 These fill the color part of `SensorProfile` and drive [color.md](color.md). Matrices are shown in full.
 
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Reference illuminants 1 and 2 | `SENSOR_REFERENCE_ILLUMINANT1`, `SENSOR_REFERENCE_ILLUMINANT2` | Static |
-| Color matrices 1 and 2 | `SENSOR_COLOR_TRANSFORM1`, `SENSOR_COLOR_TRANSFORM2` | Static |
-| Forward matrices 1 and 2 | `SENSOR_FORWARD_MATRIX1`, `SENSOR_FORWARD_MATRIX2` | Static |
-| Calibration transforms 1 and 2 | `SENSOR_CALIBRATION_TRANSFORM1`, `SENSOR_CALIBRATION_TRANSFORM2` | Static |
-| White balance modes and CCT range | `CONTROL_AWB_AVAILABLE_MODES`, CCT range (existing in Ranges) | Static |
-| Color correction and aberration modes | `COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES`, CCT color correction mode (API 36+) | Static |
-
-## 6. Noise and defects
-
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Noise profile reported per capture | `SENSOR_NOISE_PROFILE` in `availableCaptureResultKeys` | Static |
-| Green split reported per capture | `SENSOR_GREEN_SPLIT` in result keys | Static |
-| Hot pixel map modes and hot pixel correction modes | `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES`, `HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES` | Static |
-| Noise reduction modes (preview only; RAW is unprocessed) | `NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES` | Static |
-
-## 7. Lens
-
-| Entry | Source | Kind |
-| --- | --- | --- |
-| Focal lengths, apertures, minimum focus, hyperfocal distance, focus calibration quality | `LENS_INFO_AVAILABLE_FOCAL_LENGTHS`, `LENS_INFO_AVAILABLE_APERTURES`, `LENS_INFO_MINIMUM_FOCUS_DISTANCE`, `LENS_INFO_HYPERFOCAL_DISTANCE`, `LENS_INFO_FOCUS_DISTANCE_CALIBRATION` | Static |
-| Lens shading map size and map modes | `LENS_INFO_SHADING_MAP_SIZE`, `STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES` | Static |
-| Intrinsic calibration, distortion (and maximum-resolution distortion), pose | `LENS_INTRINSIC_CALIBRATION`, `LENS_DISTORTION`, `LENS_DISTORTION_MAXIMUM_RESOLUTION`, `LENS_POSE_*` | Static |
-| Optical stabilization modes | `LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION` | Static |
-
-## 8. Capture result keys (the frame descriptor)
-
-Each `FrameDescriptor` field: whether the camera lists the key (Static), and a sample value from the probe (Probe).
-
-| Field | Result key |
+| Entry | Call |
 | --- | --- |
-| Sensor timestamp | `SENSOR_TIMESTAMP` |
-| Active physical camera | `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID` |
-| Sensor pixel mode | `SENSOR_PIXEL_MODE` |
-| Crop | `SCALER_RAW_CROP_REGION` (API 34+), `SCALER_CROP_REGION`, `CONTROL_ZOOM_RATIO` |
-| Dynamic black and white level | `SENSOR_DYNAMIC_BLACK_LEVEL`, `SENSOR_DYNAMIC_WHITE_LEVEL` |
+| Reference light sources 1 and 2 | `SENSOR_REFERENCE_ILLUMINANT1`, `SENSOR_REFERENCE_ILLUMINANT2` |
+| Color matrices 1 and 2 | `SENSOR_COLOR_TRANSFORM1`, `SENSOR_COLOR_TRANSFORM2` |
+| Forward matrices 1 and 2 | `SENSOR_FORWARD_MATRIX1`, `SENSOR_FORWARD_MATRIX2` |
+| Calibration matrices 1 and 2 | `SENSOR_CALIBRATION_TRANSFORM1`, `SENSOR_CALIBRATION_TRANSFORM2` |
+| Color correction, aberration and CCT modes; CCT range | `COLOR_CORRECTION_AVAILABLE_MODES` (36), `COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES`, `COLOR_CORRECTION_COLOR_TEMPERATURE_RANGE` (36) |
+
+## Noise, defects and lens
+
+| Entry | Call |
+| --- | --- |
+| Hot pixel map and correction modes | `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES`, `HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES` |
+| Noise reduction modes (preview only) | `NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES` |
+| Lens shading map: size and modes | `LENS_INFO_SHADING_MAP_SIZE`, `STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES` |
+| Focal lengths, apertures, closest focus, hyperfocal distance, focus accuracy | `LENS_INFO_AVAILABLE_FOCAL_LENGTHS`, `LENS_INFO_AVAILABLE_APERTURES`, `LENS_INFO_MINIMUM_FOCUS_DISTANCE`, `LENS_INFO_HYPERFOCAL_DISTANCE`, `LENS_INFO_FOCUS_DISTANCE_CALIBRATION` |
+| Lens geometry: intrinsics, distortion (each also at maximum resolution, 31), pose | `LENS_INTRINSIC_CALIBRATION`, `LENS_DISTORTION`, `LENS_POSE_ROTATION`, `LENS_POSE_TRANSLATION`, `LENS_POSE_REFERENCE` |
+| Optical stabilization, and whether its movement is reported | `LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`, `STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES` |
+
+## Capture result keys
+
+Each `FrameDescriptor` field: whether `getAvailableCaptureResultKeys` lists its key. Sample values need a live frame ([camera probe](../compatibility-camera-probe.md#raw-capture)).
+
+| Field | Key in `CaptureResult` |
+| --- | --- |
+| Timestamp | `SENSOR_TIMESTAMP` |
+| Active physical camera, pixel mode | `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID`, `SENSOR_PIXEL_MODE` (31) |
+| Crop | `SCALER_RAW_CROP_REGION` (34), `SCALER_CROP_REGION`, `CONTROL_ZOOM_RATIO` |
+| Black and white level for this frame | `SENSOR_DYNAMIC_BLACK_LEVEL`, `SENSOR_DYNAMIC_WHITE_LEVEL` |
 | Lens shading map | `STATISTICS_LENS_SHADING_CORRECTION_MAP` |
-| As-shot neutral | `SENSOR_NEUTRAL_COLOR_POINT` |
-| White balance gains and transform | `COLOR_CORRECTION_GAINS`, `COLOR_CORRECTION_TRANSFORM` |
-| Noise profile | `SENSOR_NOISE_PROFILE` |
-| Green split | `SENSOR_GREEN_SPLIT` |
+| White balance | `SENSOR_NEUTRAL_COLOR_POINT`, `COLOR_CORRECTION_GAINS`, `COLOR_CORRECTION_TRANSFORM` |
+| Noise profile, green split | `SENSOR_NOISE_PROFILE`, `SENSOR_GREEN_SPLIT` |
 | Exposure | `SENSOR_SENSITIVITY`, `CONTROL_POST_RAW_SENSITIVITY_BOOST`, `SENSOR_EXPOSURE_TIME`, `SENSOR_FRAME_DURATION`, `SENSOR_ROLLING_SHUTTER_SKEW` |
 | Lens | `LENS_APERTURE`, `LENS_FOCAL_LENGTH`, `LENS_FOCUS_DISTANCE`, `LENS_STATE`, `LENS_OPTICAL_STABILIZATION_MODE` |
 | Hot pixel map | `STATISTICS_HOT_PIXEL_MAP` |
+| Later, for frame alignment | `STATISTICS_OIS_SAMPLES`, `STATISTICS_LENS_INTRINSICS_SAMPLES` (35), `CONTROL_AE_STATE`, `CONTROL_AF_STATE` |
 
-## 9. RAW-mode capture request keys
+## Capture request keys
 
-Each key RAW mode sends: whether the camera lists it (`availableCaptureRequestKeys`). All Static.
+Each key RAW mode sends: whether `getAvailableCaptureRequestKeys` lists it.
 
-- `CONTROL_CAPTURE_INTENT` (`STILL_CAPTURE` for photos, `VIDEO_RECORD` while recording), and whether `TEMPLATE_STILL_CAPTURE`, `TEMPLATE_RECORD` and `TEMPLATE_MANUAL` can be created.
-- `STATISTICS_LENS_SHADING_MAP_MODE` (`ON`, needed for the shading map).
-- `STATISTICS_HOT_PIXEL_MAP_MODE` (`true`, `Boolean` key, gated on `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES`).
-- `SENSOR_PIXEL_MODE` (default; maximum resolution later).
-- `CONTROL_ZOOM_RATIO`, `SCALER_CROP_REGION`.
-- `CONTROL_AE_TARGET_FPS_RANGE`, and `CONTROL_AE_REGIONS`, `CONTROL_AF_REGIONS` and `CONTROL_AWB_REGIONS` for tap to meter.
-- The manual sensor keys shared with video (`SENSOR_SENSITIVITY`, `SENSOR_EXPOSURE_TIME`, `SENSOR_FRAME_DURATION`, `LENS_FOCUS_DISTANCE`, `CONTROL_AE_MODE`, `CONTROL_AWB_MODE`).
-- No `TONEMAP_*` keys: RAW mode sends none (the preview uses the camera's own tone mapping).
+- `CONTROL_CAPTURE_INTENT`, `CONTROL_ZOOM_RATIO`, `SCALER_CROP_REGION`
+- `STATISTICS_LENS_SHADING_MAP_MODE` and `STATISTICS_HOT_PIXEL_MAP_MODE`, each only where its modes above list it as on
+- `SENSOR_PIXEL_MODE` (31), for non-binned RAW later
+- `CONTROL_AE_TARGET_FPS_RANGE`, and `CONTROL_AE_REGIONS`, `CONTROL_AF_REGIONS`, `CONTROL_AWB_REGIONS` for tap to meter
+- Manual controls shared with video: `SENSOR_SENSITIVITY`, `SENSOR_EXPOSURE_TIME`, `SENSOR_FRAME_DURATION`, `LENS_FOCUS_DISTANCE`, `CONTROL_AE_MODE`, `CONTROL_AWB_MODE`, `CONTROL_POST_RAW_SENSITIVITY_BOOST`
 
-## 10. RAW capture probe
+RAW mode sends no `TONEMAP_*` keys, because the preview uses the camera's own tone mapping.
 
-Runs as part of the probe (later phase): opens the RAW session with the real `camera/direct/` code, takes one capture with default settings, writes a DNG to app-private temp storage, and closes. All Probe.
+## Zoom (later)
 
-| Entry | What's recorded |
+| Entry | Call |
 | --- | --- |
-| Session | Preview + RAW session created, for each preview dynamic range offered; session creation time; then each kind of request works in it: preview only, a preview + RAW photo, and a repeating preview + RAW request |
-| RAW image | Format, width, height, plane count, pixel stride, row stride (padding bytes per row) |
-| Pairing | Image and result timestamps match; capture failures and buffer losses; any capture left unpaired until the sweep |
-| Latency | Shutter to result, shutter to image, in milliseconds |
-| Lens | Active physical ID, which should be the default lens |
-| Frame descriptor values | One sample of every field in table 8: black levels, white level, neutral, gains, transform, noise profile coefficients, shading map size and corner gain range, crop regions |
-| WB and illuminant consistency | Compare `SENSOR_NEUTRAL_COLOR_POINT` against `1 / COLOR_CORRECTION_GAINS` (and `G_even` vs. `G_odd` split) under multiple illuminants (e.g., daylight, tungsten) |
-| Black level check | Dynamic black level against the static pattern and the optical black regions |
-| Copy-in | Time to copy the RAW plane into the engine's pool buffer |
-| DNG | `DngCreator` write succeeded, file size, time |
+| Zoom range in RAW mode: the camera's range, capped where the crop reaches the encoder's smallest photo | `CONTROL_ZOOM_RATIO_RANGE`, `RawEncoderCapabilities` |
+| Photo size at 1×, 2× and maximum zoom; zoom each video size allows without upscaling | Crop rules ([frame-contract.md](frame-contract.md#crop-geometry)) |

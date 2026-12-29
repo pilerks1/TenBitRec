@@ -17,7 +17,7 @@ The code is the truth for current behavior (AGENTS.md, Change Discipline). Code 
 
 For large scopes, split by doc across read-only Explore subagents with this section as their brief; they return candidate findings with `doc:line`, the claim, and the evidence (`file:line`). Small scopes: do it directly.
 
-For every concrete claim, look it up in the source with Grep/Read:
+For every concrete claim, look it up in the source with Grep/Read (for `docs/engine.md`: `app/src/main/cpp/engine/` and `desktop/`, their CMake files included):
 - **False or stale:** names of files, types, functions, packages, settings, defaults, curves, ranges, flows, ownership, threading. Check the claim, not just that the name exists.
 - **Current vs planned:** docs in `docs/` must describe existing code only. Docs in `docs/plan/` must not present planned files or types as existing; planned work that has landed moves into the current doc and leaves the plan.
 - **Owner and duplication:** each fact lives in the doc the index names as its owner; other docs point to it instead of restating it. Deliberate short summaries (AGENTS.md pointers) are fine.
