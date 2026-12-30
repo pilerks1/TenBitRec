@@ -1,20 +1,20 @@
 # Changes to Existing Code (RAW mode)
 
-Status: planned, not implemented. Nothing in this doc exists in code yet except the engine and the desktop app ([../engine.md](../engine.md)); the current structure and control rules are in [../app-structure.md](../app-structure.md) and [../camera-control.md](../camera-control.md). When each change lands, rewrite the current doc to describe it and remove it here.
+Status: planned, not implemented. Nothing in this doc exists in code yet except the engine, its bridge in the app and the desktop app ([../engine.md](../engine.md), [../engine-android.md](../engine-android.md)); the current structure and control rules are in [../app-structure.md](../app-structure.md) and [../camera-control.md](../camera-control.md). When each change lands, rewrite the current doc to describe it and remove it here.
 
 How today's code changes when RAW mode arrives: new packages, renamed files, and one request-backend interface for both pipelines. The RAW-mode design itself is in [raw/design.md](raw/design.md).
 
 ## New packages
 
-These packages do not exist yet. `app/src/main/cpp/engine/` exists, but Gradle doesn't build it, and the `android/` folder beside it is still to come.
+These packages do not exist yet, except the last two, which gain the listed work.
 
 | Future work | Package |
 | --- | --- |
 | Direct Camera2 device, session, and output ownership | `camera/direct/` |
 | Backend-neutral control coordination, and the app's own AE and WB ([app-ae-wb.md](app-ae-wb.md)) | `camera/control/` |
-| Native engine bridge: library loading, frame-contract packing, engine and frame-loop control, tier selection, foreground service | `camera/processing/` |
 | Encoding and file output hand-off: photos (HEIC, DNG, EXIF) and video (video encoder, audio, muxing) | `camera/encoding/` |
-| JNI bridge and native frame loop | `app/src/main/cpp/android/` |
+| Frame-contract packing, engine and frame-loop control, tier selection, foreground service | `camera/processing/` (exists) |
+| Native frame loop | `app/src/main/cpp/android/` (exists) |
 
 ## Renames that come with the RAW mode work
 

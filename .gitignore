@@ -25,6 +25,9 @@ CMakeUserPresets.json
 /docs/manual
 /pictures
 
+# The Vulkan validation layer, downloaded by hand (docs/engine.md)
+/app/src/debug/jniLibs/
+
 # Signing keys and credentials: never commit
 /app/key
 *.jks

@@ -29,6 +29,7 @@ enum class IssueCode(
     COMPATIBILITY_SCAN(R.string.issue_compatibility_scan),
     COMPATIBILITY_CACHE(R.string.issue_compatibility_cache, IssueSeverity.WARNING),
     CAPABILITY_QUERY(R.string.issue_capability_query, IssueSeverity.WARNING),
+    ENGINE_UNAVAILABLE(R.string.issue_engine_unavailable, IssueSeverity.WARNING),
     TELEMETRY(R.string.issue_telemetry, IssueSeverity.WARNING),
     CRASH(R.string.issue_crash, IssueSeverity.INFO)
 }

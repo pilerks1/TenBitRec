@@ -14,7 +14,7 @@ description: Build, run, check and debug TenBitRec's C++/Vulkan/Slang engine and
 ```
 
 - The script finds every tool itself. Don't call `cmake` or `ninja` directly; they aren't on PATH.
-- `desktop-debug` while working: warnings are errors and Vulkan validation is on. Before calling a change done, also build `desktop-release`, and `android-debug` when anything under `engine/` changed. `desktop-asan` for memory or lifetime changes.
+- `desktop-debug` while working: warnings are errors and Vulkan validation is on. Before calling a change done, also build `desktop-release`, and the app (`:app:assembleDebug`) when anything under `engine/` or `cpp/android/` changed. `desktop-asan` for memory or lifetime changes.
 - A preset's first build downloads the dependencies and takes minutes: use a long timeout or the background. Different presets have separate folders and can build at the same time; never run two builds of one preset.
 - The linker can't replace a running `harness.exe`. If one is running that you didn't start, it is the user's: build another preset or ask, never stop it.
 
@@ -33,7 +33,7 @@ description: Build, run, check and debug TenBitRec's C++/Vulkan/Slang engine and
 
 | Command | Does |
 |---|---|
-| `pwsh -NoProfile -File .claude/skills/engine/lint.ps1 [words]` | clang-format check and clang-tidy, for all files or those whose path contains a word. Changes nothing; needs a `desktop-debug` build |
+| `pwsh -NoProfile -File .claude/skills/engine/lint.ps1 [words]` | clang-format check and clang-tidy, for all files or those whose path contains a word. `cpp/android/` gets the format check only. Changes nothing; needs a `desktop-debug` build |
 | `node .claude/skills/engine/png-diff.js a.png b.png` | largest and mean difference of two outputs, and how many samples differ by how much. For refactors, precision builds and shader edits |
 | `node .claude/skills/engine/dng-tags.js photo.dng` | every tag of a DNG: levels, neutral, matrices, noise profile, ISO, opcodes |
 | `pwsh -NoProfile -File .claude/skills/engine/app-window.ps1 start\|shot\|click\|close` | starts the app window, saves it as PNG, clicks in it, closes it. Works on a covered window and leaves the user's mouse alone |

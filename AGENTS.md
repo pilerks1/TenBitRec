@@ -1,12 +1,12 @@
 # Repository Guidelines
 
-TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. A planned RAW mode captures photos and video through the C++/Vulkan engine with Slang shaders in `app/src/main/cpp/engine/`. Today only the Windows desktop app in `desktop/` uses it.
+TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. A planned RAW mode captures photos and video through the C++/Vulkan engine with Slang shaders in `app/src/main/cpp/engine/`. Today the Windows desktop app in `desktop/` develops photos with it; the Android app only checks the GPU with it.
 
 This file is the entry point for agents: the rules here apply to every change, and the docs hold the detail. Read the doc for the area before changing it:
 
 - Source map, runtime flow, settings and compatibility policy, and the index of every doc: [docs/app-structure.md](docs/app-structure.md). Read it before changing camera, state, or storage code.
 - Camera control (requests, exposure handoffs, results) and the CameraX video pipeline: [docs/camera-control.md](docs/camera-control.md).
-- The engine, its shaders and the desktop app: [docs/engine.md](docs/engine.md).
+- The engine, its shaders and the desktop app: [docs/engine.md](docs/engine.md). The engine in the Android app: [docs/engine-android.md](docs/engine-android.md).
 - Planned work: [docs/plan/](docs/plan/), starting at [docs/plan/raw/design.md](docs/plan/raw/design.md) for RAW mode and [docs/plan/existing-code.md](docs/plan/existing-code.md) for changes to today's code.
 
 Docs in `docs/` describe current code. Docs in `docs/plan/` describe code that doesn't exist yet: never assume a planned file or type exists; check the source.
@@ -23,9 +23,11 @@ Production code lives in `app/src/main/java/com/pilerks1/tenbitrec/` under three
   - `model/`: shared capability, capture, recording, control, zoom, metering, gamma, and low-light models; bitrate validation; `MeasurementFormatting` (formatting and time units).
   - `camera2/`: reusable Camera2 metadata, request compilation, overrides, and result reading. Must not import CameraX, Compose, or ViewModels.
   - `camerax/`: CameraX sessions, control submission, configuration, and recording.
+  - `processing/`: the native engine's Kotlin side: library loading, the engine wrapper, the GPU description. No CameraX, Compose, or ViewModels.
 - `data/`: `storage/` (private documents, recording destinations, preferences; no CameraX), `presets/`, `telemetry/`, `compatibility/`, `diagnostics/`. Each package owns its models and any `<Type>Codec` serialization.
 - Resources and the manifest are in `app/src/main/res/` and `app/src/main/AndroidManifest.xml`.
-- `app/src/main/cpp/engine/` (called `engine/` in the docs): the native code that the Android app and the desktop app share, a CMake project with `core/` (portable C++), `shaders/` (Slang) and `cmake/`. Gradle doesn't build it yet. The Android-only native code is planned beside it in `app/src/main/cpp/android/` ([docs/plan/raw/engine.md](docs/plan/raw/engine.md)).
+- `app/src/main/cpp/engine/` (called `engine/` in the docs): the native code that the Android app and the desktop app share, a CMake project with `core/` (portable C++), `shaders/` (Slang) and `cmake/`.
+- `app/src/main/cpp/android/`: the Android-only native code: the JNI bridge and logging. `app/src/main/cpp/CMakeLists.txt` builds both folders into the app's `libtenbitrec_engine.so`.
 - `desktop/` at the repository root: the Windows desktop app (or harness), its own CMake project that builds the engine from the folder above. It uses the engine; the engine and the Android app never refer to it, and nothing in it may enter the APK or AAB.
 
 Keep responsibilities narrow: UI renders state, ViewModels coordinate work, and engines own platform APIs. Screen controllers in `ui/camera/state/` share the `CameraViewModel` state and scope; do not add parallel state stores, coroutine scopes, or camera writers.
@@ -35,12 +37,12 @@ Keep responsibilities narrow: UI renders state, ViewModels coordinate work, and 
 Run from the repository root (use Android Studio's bundled JDK if Java is not configured):
 
 ```powershell
-.\gradlew.bat :app:assembleDebug       # build a debug APK
+.\gradlew.bat :app:assembleDebug       # build a debug APK, engine included
 .\gradlew.bat :app:lintDebug           # run Android lint
 .\desktop\build.ps1 desktop-debug      # build the desktop app (docs/engine.md)
 ```
 
-minSdk is 30, target/compile SDK is 37. The reference device is a Samsung S24 on Android 17. The desktop build needs only the tools listed in [docs/engine.md](docs/engine.md#building).
+minSdk is 30, target/compile SDK is 37. The reference device is a Samsung S24 on Android 17. What each build needs is in [docs/engine-android.md](docs/engine-android.md#building) and [docs/engine.md](docs/engine.md#building).
 
 The UI testbed is a debug-only tool in `app/src/debug/java/com/pilerks1/tenbitrec/ui/camera/`: `CameraRuntimeProvider.kt` selects it and `UiTestbedCameraRuntime.kt` holds its private simulated data. It renders the real UI without camera hardware. The release provider always returns `RealCameraRuntime`. Keep simulation code out of main/release and keep the `ui_testbed` intent flag:
 
@@ -82,11 +84,11 @@ Slang shaders (`engine/shaders/`):
 - One `.slang` file per pass, named after it in `snake_case`; shared code in Slang modules.
 - Structs shared with C++ are defined in step and layout-checked at build time. fp32 by default; fp16 only where measured safe. Shaders compile at build time, never at runtime.
 
-JNI and the native boundary (planned, with `app/src/main/cpp/android/`):
+JNI and the native boundary (`app/src/main/cpp/android/`, `camera/processing/`):
 
 - Few, coarse calls; pixels cross only as direct buffers or hardware buffers, never arrays. Every native entry point catches all C++ exceptions. All Kotlin calls into native code go through one bridge object on one dedicated thread.
 
-Build flags, CMake, Vulkan setup and Slang flags are in [docs/engine.md](docs/engine.md#build-rules). The detailed JNI and Kotlin-side rules are in [docs/plan/raw/native-code.md](docs/plan/raw/native-code.md).
+Build flags, CMake, Vulkan setup and Slang flags are in [docs/engine.md](docs/engine.md#build-rules). The JNI bridge and its Kotlin side are in [docs/engine-android.md](docs/engine-android.md); the rules for what RAW mode adds are in [docs/plan/raw/native-code.md](docs/plan/raw/native-code.md).
 
 ## File and Folder Size
 

@@ -1,4 +1,4 @@
-# The portable engine, shared by the desktop app and later the Android app. No platform headers.
+# The portable engine, shared by the desktop app and the Android app. No platform headers.
 find_package(Threads REQUIRED)
 
 add_library(engine_core STATIC
@@ -9,10 +9,13 @@ add_library(engine_core STATIC
     graph/photo_graph.cpp
     graph/photo_parameters.cpp
     photo_developer.cpp
+    pipeline_test.cpp
     vulkan/buffer.cpp
     vulkan/command_queue.cpp
     vulkan/compute_kernel.cpp
     vulkan/device.cpp
+    vulkan/device_capabilities.cpp
+    vulkan/device_description.cpp
     vulkan/device_selection.cpp
     vulkan/instance.cpp
     vulkan/pipeline_cache.cpp

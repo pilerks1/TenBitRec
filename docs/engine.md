@@ -1,12 +1,12 @@
 # Engine and Desktop App
 
-Status: current. What exists: the C++/Vulkan engine core, its Slang shaders for one photo in BT.709 SDR, and a Windows desktop app that turns DNGs into PNGs with them. The Android app doesn't use any of it yet. What comes next (phone integration, video, HDR curves, denoise) is in [plan/raw/design.md](plan/raw/design.md).
+Status: current. What exists: the C++/Vulkan engine core, its Slang shaders for one photo in BT.709 SDR, and a Windows desktop app that turns DNGs into PNGs with them. The Android app contains the engine but so far only checks the GPU with it ([engine-android.md](engine-android.md)). What comes next (the RAW camera, video, HDR curves, denoise) is in [plan/raw/design.md](plan/raw/design.md).
 
-The desktop app exists so that shaders can be written, debugged and judged on a PC. It runs the same `core/` and `shaders/` the phone will run.
+The desktop app exists so that shaders can be written, debugged and judged on a PC. It runs the same `core/` and `shaders/` as the phone.
 
 ## Layout
 
-Two CMake projects. The desktop app uses the engine; nothing in the engine or the Android app refers to the desktop app.
+The engine is built by two CMake projects, the desktop app's and the Android app's (`app/src/main/cpp/`, in [engine-android.md](engine-android.md)). Nothing in the engine or the Android app refers to the desktop app.
 
 **`app/src/main/cpp/engine/`**, called `engine/` below: the code that the desktop app shares with the Android app. `cpp` is where an Android app keeps its native code.
 
@@ -16,8 +16,9 @@ Two CMake projects. The desktop app uses the engine; nothing in the engine or th
 | `core/contract/` | What the engine takes and returns: `SensorProfile`, `FrameDescriptor`, `CaptureSet`, `DevelopRequest`, `DevelopedImage` |
 | `core/color/` | CPU color math in double precision: color temperature, the DNG color transform, the shading texture |
 | `core/graph/` | The pass declaration, the photo graph, its push constants and tiles |
-| `core/vulkan/` | Device choice and move-only wrappers for Vulkan objects |
+| `core/vulkan/` | Device choice, the description of a GPU, and move-only wrappers for Vulkan objects |
 | `core/engine.*`, `photo_developer.*` | The worker thread and its job queue; one photo on one Vulkan device |
+| `core/pipeline_test.*` | Builds every shader pipeline once, for the Android app's compatibility report |
 | `shaders/` | One Slang module per pass, and the two kernels that call them |
 | `cmake/` | Pinned dependencies, compiler flags, the shader build step |
 
@@ -30,11 +31,11 @@ Two CMake projects. The desktop app uses the engine; nothing in the engine or th
 | `build.ps1`, `CMakePresets.json` | The build |
 | `build/` | All build output and fetched sources. Ignored by Git |
 
-**Nothing from either is in the APK or the AAB.** Gradle doesn't build the engine yet. Once it does, the engine and its shaders ship inside the app's native library. The desktop app and its libraries can't, because only `desktop/CMakeLists.txt` names them.
+**The desktop app is never in the APK or the AAB.** The engine and its shaders ship inside the app's native library. The desktop app and its libraries can't, because only `desktop/CMakeLists.txt` names them.
 
 ## Building
 
-Needed on a Windows PC: the Android SDK's CMake package (which includes Ninja), the Vulkan SDK (which includes `slangc` and the SPIR-V tools), and llvm-mingw. Visual Studio isn't used. The exact versions are the `cmake`, `vulkanSdk`, `slang` and `llvmMingw` entries of `gradle/libs.versions.toml`; the build stops with a message when one is missing or `slangc` is a different version.
+This is the desktop build; the app's is in [engine-android.md](engine-android.md#building). Needed on a Windows PC: the Android SDK's CMake package (which includes Ninja), the Vulkan SDK (which includes `slangc` and the SPIR-V tools), and llvm-mingw. Visual Studio isn't used. The exact versions are the `cmake`, `vulkanSdk`, `slang` and `llvmMingw` entries of `gradle/libs.versions.toml`; the build stops with a message when one is missing or `slangc` is a different version.
 
 ```powershell
 .\desktop\build.ps1                 # desktop-release
@@ -48,9 +49,8 @@ The result is `desktop\build\<preset>\harness.exe`. It is linked statically, so 
 | `desktop-release` | Everyday use |
 | `desktop-debug` | Vulkan validation messages on standard error, named objects and shader source in GPU captures, warnings are errors |
 | `desktop-asan` | Debug with AddressSanitizer and UndefinedBehaviorSanitizer |
-| `android-debug` | Not a CMake preset, only a choice of `build.ps1`: compiles the engine alone with the NDK (the `ndk` entry) to prove it is portable. Packages nothing |
 
-- `build.ps1` finds the SDK through `ANDROID_HOME`, else the default folder, and puts its CMake and Ninja on PATH for the build only. With both on PATH, `cmake --preset <name>` and `cmake --build --preset <name>` in `desktop/` do the same for the desktop presets.
+- `build.ps1` finds the SDK through `ANDROID_HOME`, else the default folder, and puts its CMake and Ninja on PATH for the build only. With both on PATH, `cmake --preset <name>` and `cmake --build --preset <name>` in `desktop/` do the same.
 - The Vulkan SDK comes from `VULKAN_SDK`, else `C:/VulkanSDK/<version>`. llvm-mingw comes from `LLVM_MINGW_ROOT`, else the folder winget installs it to.
 - **Dependencies** are downloaded from GitHub at exact commits on each preset's first build, into its build folder: volk and Vulkan Memory Allocator for the core; LibRaw, lodepng and Dear ImGui for the desktop only. Only sources are fetched. The targets are defined in the two `cmake/` folders, so no dependency's own build files run.
 
@@ -114,7 +114,7 @@ Stage numbers follow [plan/raw/color.md](plan/raw/color.md), which also has the 
 - **Loader and memory.** volk and Vulkan Memory Allocator, with no Vulkan prototypes linked. Buffers the CPU reads use cached memory.
 - **Pipelines** are created with the engine, so a photo compiles nothing. The pipeline cache is a file whose path the caller gives; an unusable file is replaced.
 - **Errors.** Everything that can fail returns `Result<T>`, a `std::expected` with an `ErrorCode` and a message for the user. After a lost device, or GPU work that takes over 30 seconds, that photo fails and the next one gets a new device.
-- **Validation** is on in debug builds when the Khronos layer is installed; otherwise the log says that nothing is validated.
+- **Validation** is on in debug builds when the Khronos layer is installed; otherwise the log says that nothing is validated. The desktop app logs to standard error, the Android app to the system log.
 
 ## Build rules
 

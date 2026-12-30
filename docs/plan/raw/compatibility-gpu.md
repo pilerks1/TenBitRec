@@ -1,84 +1,22 @@
 # RAW Mode: Compatibility Report, GPU
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; what the report shows today is in [../../app-structure.md](../../app-structure.md#compatibility-report).
+Status: planned, not implemented. The report already describes the GPU and tests that every shader builds ([../../app-structure.md](../../app-structure.md#compatibility-report)); the entries in this doc don't exist in code yet.
 
-The GPU side of the compatibility report: what the driver offers, memory, and whether RAW frames can reach the GPU without a copy. How fast the engine runs is measured by the later [camera probe](../compatibility-camera-probe.md#throughput). The report's overall plan, including what a query and a test are and when they run, is in [../compatibility-report.md](../compatibility-report.md). Nothing here opens the camera.
+What the GPU side of the report still gains: memory and cache figures that need the photo pipeline, and whether RAW frames can reach the GPU without a copy. How fast the engine runs is measured by the later [camera probe](../compatibility-camera-probe.md#throughput). The report's overall plan, including what a query and a test are and when they run, is in [../compatibility-report.md](../compatibility-report.md). Nothing here opens the camera.
 
-## GPU description
+## Memory and cache
 
-All queries, from one `describeDevice()` call into the engine. The same description gates RAW mode.
-
-It needs a Vulkan instance and a physical device, not a logical one, so it also works on a GPU that misses the engine's baseline and can say what is missing. Property and feature structs are chained to `vkGetPhysicalDeviceProperties2` and `vkGetPhysicalDeviceFeatures2`, each only where its Vulkan version or extension is present. An absent one is Not Reported.
-
-### Identity and driver
-
-| Entry | Call |
-| --- | --- |
-| GPU name, vendor, device id, type | `VkPhysicalDeviceProperties` |
-| Vulkan version: loader and device | `vkEnumerateInstanceVersion`, `VkPhysicalDeviceProperties.apiVersion` |
-| Driver name, version, build text, conformance version | `VkPhysicalDeviceDriverProperties`, `VkPhysicalDeviceProperties.driverVersion` |
-| Android's Vulkan level, compute level and test-suite level | `PackageManager.getSystemAvailableFeatures`: `FEATURE_VULKAN_HARDWARE_LEVEL`, `FEATURE_VULKAN_HARDWARE_COMPUTE`, `FEATURE_VULKAN_DEQP_LEVEL` |
-| Every device extension with its version | `vkEnumerateDeviceExtensionProperties` |
-
-The GPU name is as close to the architecture as Vulkan gets ("Adreno (TM) 750", "Mali-G720"). No field names the generation, so the report shows the name and device id and doesn't guess.
-
-### Compute limits
-
-From `VkPhysicalDeviceLimits` unless noted.
-
-| Entry | Call |
-| --- | --- |
-| Shared memory per workgroup (LDS) | `maxComputeSharedMemorySize` |
-| Workgroup invocations, size and count | `maxComputeWorkGroupInvocations`, `maxComputeWorkGroupSize`, `maxComputeWorkGroupCount` |
-| Subgroup size, stages and operations | `VkPhysicalDeviceSubgroupProperties` |
-| Smallest and largest subgroup, and whether a size can be requested | `VkPhysicalDeviceSubgroupSizeControlProperties`, `VkPhysicalDeviceSubgroupSizeControlFeatures` |
-| Push constant size, storage buffer range and alignment | `maxPushConstantsSize`, `maxStorageBufferRange`, `minStorageBufferOffsetAlignment` |
-| Bound storage buffers, storage images and sampled images | `maxPerStageDescriptorStorageBuffers`, `maxPerStageDescriptorStorageImages`, `maxPerStageDescriptorSampledImages` |
-| Largest image, buffer and allocation; allocation count | `maxImageDimension2D`, `VkPhysicalDeviceMaintenance4Properties.maxBufferSize`, `VkPhysicalDeviceMaintenance3Properties.maxMemoryAllocationSize`, `maxMemoryAllocationCount` |
-| GPU timestamps: supported, step, valid bits | `timestampComputeAndGraphics`, `timestampPeriod`, `VkQueueFamilyProperties.timestampValidBits` |
-| Queue families: graphics, compute, transfer, queue count | `vkGetPhysicalDeviceQueueFamilyProperties` |
-
-### Features
-
-| Entry | Struct | Needed by |
-| --- | --- | --- |
-| 16-bit storage buffers | `VkPhysicalDevice16BitStorageFeatures.storageBuffer16BitAccess` | Engine baseline |
-| 16-bit float math | `VkPhysicalDeviceShaderFloat16Int8Features.shaderFloat16` | Engine baseline |
-| Timeline semaphores | `VkPhysicalDeviceTimelineSemaphoreFeatures` | Engine baseline |
-| 8-bit storage, 16-bit and 8-bit integers | `VkPhysicalDevice8BitStorageFeatures`, `VkPhysicalDeviceFeatures.shaderInt16`, `VkPhysicalDeviceShaderFloat16Int8Features.shaderInt8` | Packed RAW, later passes |
-| Integer dot product, and which forms are fast | `VkPhysicalDeviceShaderIntegerDotProductFeatures`, `...Properties` | Later alignment |
-| Cooperative matrix, and its supported types | `VkPhysicalDeviceCooperativeMatrixFeaturesKHR`, `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR` | Later neural passes |
-| Y'CbCr conversion in the sampler | `VkPhysicalDeviceSamplerYcbcrConversionFeatures` | GPU preview, encoder imports |
-
-**Result:** the engine baseline is met, or the first missing part. `selectDevice` and the report use the same check.
-
-### Formats
-
-For each format, which uses it allows: `vkGetPhysicalDeviceFormatProperties`, `optimalTilingFeatures`.
-
-- Used by passes: `RGBA16F`, `R16F`, `R16_UINT`, `R16_UNORM`
-- Used by encoder buffers: listed under [zero-copy output](compatibility-encoders.md#zero-copy-output)
-
-### Engine state
-
-| Entry | Kind | Source |
-| --- | --- | --- |
-| Every shader pipeline builds on this driver, and the time it takes | Test | Engine creation |
-| Pipeline cache present, size | Query | Engine |
-
-## Memory
+Added with the photo slice, which brings the code that decides them.
 
 | Entry | Kind | Call |
 | --- | --- | --- |
-| Total RAM, available RAM, low-memory threshold | Query | `ActivityManager.getMemoryInfo`: `totalMem`, `availMem`, `threshold` |
-| Low-RAM device | Query | `ActivityManager.isLowRamDevice` |
-| GPU heaps and memory types: size, device-local, host-visible, coherent, cached | Query | `vkGetPhysicalDeviceMemoryProperties` |
-| Memory type the RAW and hand-off buffers use, and whether it needs flushing | Query | Engine allocator rule ([engine.md](engine.md#copy-tier-3)) |
-| GPU memory budget and use | Query | `VkPhysicalDeviceMemoryBudgetPropertiesEXT` (`VK_EXT_memory_budget`) |
+| Pipeline cache present, size | Query | Engine |
 | Bytes per photo: RAW, mosaic, 8-bit and 10-bit hand-off | Query | Computed for the default RAW size |
 | Default queue budget, and how many photos fit | Query | Engine budget rule ([engine.md](engine.md#job-queue-and-backpressure)) |
 
 ## Zero-copy input
+
+Added with the later zero-copy work ([design.md](design.md#milestones)); until then nothing uses the result.
 
 Whether the GPU can read a RAW frame where the camera put it. The tiers are defined in [engine.md](engine.md#input-tiers): hardware buffer import (1), host pointer import (2) and the copy (3), which needs no check. Each RAW format camera 0 lists has its own result.
 

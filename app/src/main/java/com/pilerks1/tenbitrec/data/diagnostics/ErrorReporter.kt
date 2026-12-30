@@ -134,14 +134,20 @@ class ErrorReporter(context: Context, private val store: PrivateDocumentStore) {
             markPersistenceUnavailable()
             null
         }
+        val nativeCrash = try {
+            takeNativeCrash(appContext, store)
+        } catch (_: Exception) {
+            null // best effort, like the rest of diagnostics
+        }
+        val crashes = listOfNotNull(crash, nativeCrash)
         synchronized(lock) {
             if (!cleared) {
                 val current = mutableState.value
-                val history = (current.history + listOfNotNull(crash) + saved)
+                val history = (current.history + crashes + saved)
                     .distinctBy { it.id }.sortedByDescending { it.timestamp }.take(MAX_REPORTS)
-                val unseenCrash = crash?.takeIf { item -> saved.none { it.id == item.id } }
+                val unseenCrashes = crashes.filter { item -> saved.none { it.id == item.id } }.map { it.id }
                 mutableState.value = current.copy(history = history,
-                    pending = (current.pending + listOfNotNull(unseenCrash?.id)).filter { id -> history.any { it.id == id } })
+                    pending = (current.pending + unseenCrashes).filter { id -> history.any { it.id == id } })
             }
             removeCrashFile = true
         }

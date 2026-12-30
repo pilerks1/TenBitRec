@@ -84,7 +84,7 @@ Software defined, GPU shader accelerated custom image processing pipeline (using
 
 # Desktop RAW App
 
-The [desktop](desktop) folder holds a small Windows app that runs the start of the RAW pipeline: a C++/Vulkan engine with Slang shaders, in [app/src/main/cpp/engine](app/src/main/cpp/engine). It turns Bayer DNGs, from a connected phone or from the PC, into 16-bit PNGs, one at a time or a whole folder. It is separate from the Android app and not part of its download. Use it to try your own image processing shaders on real RAW photos.
+The [desktop](desktop) folder holds a small Windows app that runs the start of the RAW pipeline: a C++/Vulkan engine with Slang shaders, in [app/src/main/cpp/engine](app/src/main/cpp/engine). It turns Bayer DNGs, from a connected phone or from the PC, into 16-bit PNGs, one at a time or a whole folder. The Android app contains the same engine, but so far only checks the phone's GPU with it. The desktop app is not part of the Android download. Use it to try your own image processing shaders on real RAW photos.
 
 You need Windows, a GPU with a current Vulkan driver, and:
 
@@ -108,6 +108,8 @@ Start `desktop\build\desktop-release\harness.exe`, open one or more DNGs or a fo
 To change the processing, edit the `.slang` files in [app/src/main/cpp/engine/shaders](app/src/main/cpp/engine/shaders) and build again. [docs/engine.md](docs/engine.md) explains what each shader does, how to add one, and which DNGs work.
 
 # Development
+
+Building the Android app also builds the engine. Besides the Android SDK you need its NDK and CMake packages (Android Studio, SDK Manager, SDK Tools) and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), at the versions listed in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
 See [app structure](docs/app-structure.md) for the package map, naming rules, debug testbed launch command, and the index of camera pipeline docs. Build/lint and manual validation guidance is in [AGENTS.md](AGENTS.md).
 

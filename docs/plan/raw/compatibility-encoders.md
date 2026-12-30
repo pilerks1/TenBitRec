@@ -63,13 +63,12 @@ Whether the engine can write straight into the encoder's own buffers. The tiers 
 | Entry | Call |
 | --- | --- |
 | The phone can allocate the buffer for GPU writing and video encoding: `YCBCR_P010` (33), `YCBCR_420_888`, `RGBA_1010102`, `RGBA_8888`, and `YCBCR_P210` (36) for APV | `HardwareBuffer.isSupported` with `USAGE_GPU_COLOR_OUTPUT` and `USAGE_VIDEO_ENCODE`; again with `USAGE_GPU_DATA_BUFFER` |
-| Vulkan can write each format, as a storage image and as a color attachment: `G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16`, `G8_B8R8_2PLANE_420_UNORM`, their planes (`R10X6`, `R10X6G10X6`, `R8`, `R8G8`), `A2B10G10R10_UNORM_PACK32`, `R8G8B8A8_UNORM` | `vkGetPhysicalDeviceFormatProperties` |
-| The same for an imported hardware buffer | `vkGetPhysicalDeviceImageFormatProperties2` with `VkPhysicalDeviceExternalImageFormatInfo` |
+| Vulkan can write each encoder format in an imported hardware buffer. The RAW tab's Image Formats table already shows this for the GPU's own images | `vkGetPhysicalDeviceImageFormatProperties2` with `VkPhysicalDeviceExternalImageFormatInfo` |
 | Tier 4: the encoder takes buffers in ordinary memory | Input formats above |
 
 ### Import test
 
-Gets a buffer the way each tier would, imports it and writes one color. Lands with M3.
+Gets a buffer the way each tier would, imports it and writes one color. Lands with the later zero-copy work.
 
 | Entry | Call |
 | --- | --- |

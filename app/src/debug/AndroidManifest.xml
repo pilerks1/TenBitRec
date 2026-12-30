@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Checks native memory errors in every run of a debug build. Release keeps Android's own sampling. -->
+    <application android:gwpAsanMode="always" />
+
+</manifest>

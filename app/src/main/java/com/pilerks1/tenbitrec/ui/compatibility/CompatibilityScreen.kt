@@ -24,12 +24,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import com.pilerks1.tenbitrec.data.compatibility.CompatibilityReport
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityState
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityStatus
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityTable
+import com.pilerks1.tenbitrec.data.compatibility.EngineReportState
 import com.pilerks1.tenbitrec.ui.ChoiceRow
 import com.pilerks1.tenbitrec.ui.HeadingIconButton
 import com.pilerks1.tenbitrec.ui.TitledScreen
@@ -65,10 +68,13 @@ import com.pilerks1.tenbitrec.ui.style.CompatibilityDimensions
 @Composable
 fun CompatibilityScreen(
     state: CompatibilityState,
+    engineState: EngineReportState,
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenEngine: () -> Unit,
+    onRefreshEngine: () -> Unit,
     onShowDiagnostics: () -> Unit,
     hardwareEnabled: Boolean = true
 ) {
@@ -79,7 +85,10 @@ fun CompatibilityScreen(
         title = stringResource(R.string.ui_device_compatibility),
         onNavigateUp = onNavigateUp,
         actions = {
-            if (hardwareEnabled && state.ready) HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh), onRefresh)
+            if (hardwareEnabled && state.ready && !(tab == RAW_TAB && engineState.loading)) {
+                HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh),
+                    if (tab == RAW_TAB) onRefreshEngine else onRefresh)
+            }
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -99,14 +108,31 @@ fun CompatibilityScreen(
                     PrimaryTabRow(selectedTabIndex = tab) {
                         Tab(selected = tab == 0, onClick = { tab = 0 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camerax)) })
                         Tab(selected = tab == 1, onClick = { tab = 1 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camera2)) })
+                        Tab(selected = tab == RAW_TAB, onClick = { tab = RAW_TAB }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_raw)) })
                     }
-                    if (tab == 0) CameraXReport(report) else LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.sectionGap)
-                    ) { items(report.camera2) { ReportTable(it, fillWidth = it.columns.size == 2) } }
+                    when (tab) {
+                        0 -> CameraXReport(report)
+                        1 -> ReportTables(report.camera2)
+                        else -> EngineReport(engineState, onOpenEngine)
+                    }
                 }
             }
         }
+    }
+}
+
+/** Tables with [fillColumns] columns fit the screen width; the others scroll sideways. */
+@Composable
+private fun ReportTables(tables: List<CompatibilityTable>, fillColumns: IntRange = 2..2) = LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.sectionGap)
+) { items(tables) { ReportTable(it, fillWidth = it.columns.size in fillColumns) } }
+
+@Composable
+private fun EngineReport(state: EngineReportState, onOpen: () -> Unit) {
+    LaunchedEffect(Unit) { onOpen() }
+    if (state.tables != null) ReportTables(state.tables, fillColumns = 2..3) else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
 }
 
@@ -200,6 +226,7 @@ private fun KeyRow(symbol: String, color: Color, meaning: String) = Row {
     Text(meaning, style = MaterialTheme.typography.bodySmall)
 }
 
+private const val RAW_TAB = 2
 private const val PREVIEW_VIDEO_LABEL = "P+V"
 private const val VIDEO_LABEL = "V"
 

@@ -86,7 +86,7 @@ The photo graph's two dispatches stay as they are. Changes that later stages bri
         );
     }
     ```
-  - `RAW14` (API 37+, 4 px/7 B): bytes 0–3 = `P0..P3[13:6]`, bytes 4–6 = packed 4×6 LSBs (verify exact Android bit order and effective codes in M2). Benchmark `4×2` threads for `RAW10`/`RAW14` to share packed groups.
+  - `RAW14` (API 37+, 4 px/7 B): bytes 0–3 = `P0..P3[13:6]`, bytes 4–6 = packed 4×6 LSBs (verify exact Android bit order and effective codes in M4). Benchmark `4×2` threads for `RAW10`/`RAW14` to share packed groups.
 
 ## 5. Lens shading and white balance from Android
 
@@ -106,7 +106,7 @@ The `1.8` neutral clamp uses the shaded, white-balanced clip level of each photo
 
 Scalar `Kr`/`Kb` form (5 ops instead of 9), range scale/offset in the `ycbcrParams` UBO (`half` compute once M5 verifies ±0.5 LSB ramp parity vs. `float`). Vectorized writes: **P010** (`code10 << 6`) writes one aligned `uint` (2 `Y` samples) per row and one `uint` (`Cb, Cr`) to UV per quad; **NV12** writes aligned `uint` words across 2 horizontal quads (`4×2` px).
 
-## 8. Benchmarks & checks (M2 / M6)
+## 8. Benchmarks & checks (M4 / M6)
 
-- **M2 (S24):** query `VkPhysicalDeviceLimits`, subgroup size, RAW formats, and `fp16` FTZ.
+- **M4 (S24):** RAW formats and `fp16` FTZ. The compatibility report's RAW tab shows the limits and subgroup size.
 - **Photo / M6 (AGI, Adreno):** benchmark 14 `half2` pair loads vs. 24 single `half` loads; direct reuse (24 samples per quad) vs. LDS `8×8` / `16×8` quads (5.6 samples amortized; edge mirror moved into halo fill); A/B vs. fully fused (photos and video); full-size mosaic vs. a small one reused per tile; `4×2` threads for `RAW10`/`RAW14`; `fp16` vs. `fp32` MHC; `half3` vs. `float3` in `3.1` (SDR); `-fp-mode default` vs. `precise`.

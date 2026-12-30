@@ -14,6 +14,13 @@ enum class BufferAccess {
     CpuReads,  // mapped, in CPU-cached memory
 };
 
+// The kind of memory the allocator picks for buffers with this access.
+struct BufferMemory {
+    std::uint32_t type = 0;
+    VkMemoryPropertyFlags properties = 0;
+};
+Result<BufferMemory> storageBufferMemory(const Device& device, BufferAccess access);
+
 class Buffer {
 public:
     static Result<Buffer> create(const Device& device, VkDeviceSize size, VkBufferUsageFlags usage,

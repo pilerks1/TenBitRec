@@ -13,7 +13,7 @@ The same result the app uses to offer RAW mode, from `RawModeSupport`: Available
 | Entry | Source |
 | --- | --- |
 | Camera 0 faces back, lists the RAW capability, and has a RAW size | `LENS_FACING`, `REQUEST_AVAILABLE_CAPABILITIES`, `SCALER_STREAM_CONFIGURATION_MAP` |
-| The GPU meets the engine's baseline | [GPU description](compatibility-gpu.md#gpu-description) |
+| The GPU meets the engine's baseline | The RAW tab's Engine Support table ([../../app-structure.md](../../app-structure.md#compatibility-report)) |
 | A hardware HEIC encoder accepts the output size | [Encoders](compatibility-encoders.md#encoders) |
 | 10-bit photos: Android 13, 10-bit input, and output validation passed | [Output validation](compatibility-encoders.md#output-validation) |
 | Zero copy in, per RAW format: tier 1, tier 2, or copy only | [Zero-copy input](compatibility-gpu.md#zero-copy-input) |

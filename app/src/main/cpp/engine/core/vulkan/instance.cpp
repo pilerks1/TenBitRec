@@ -38,14 +38,15 @@ bool hasValidationLayer() {
 
 } // namespace
 
-Result<Instance> Instance::create() {
+Result<Instance> Instance::create(InstanceVersion version) {
     if (volkInitialize() != VK_SUCCESS || volkGetInstanceVersion() < VK_API_VERSION_1_1) {
         return fail(ErrorCode::GpuUnavailable, "Vulkan 1.1 is not installed. Update the graphics driver");
     }
-    const VkApplicationInfo application{.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-                                        .pApplicationName = "TenBitRec",
-                                        .pEngineName = "TenBitRec engine",
-                                        .apiVersion = VK_API_VERSION_1_1};
+    const VkApplicationInfo application{
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "TenBitRec",
+        .pEngineName = "TenBitRec engine",
+        .apiVersion = version == InstanceVersion::Highest ? volkGetInstanceVersion() : VK_API_VERSION_1_1};
     VkInstanceCreateInfo info{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                               .pApplicationInfo = &application};
 

@@ -1,13 +1,11 @@
 #pragma once
 
-#include <cstdio>
 #include <string_view>
 
 namespace tenbitrec::engine {
 
-// Diagnostics only; failures are returned as EngineError.
-inline void logMessage(std::string_view message) {
-    std::fprintf(stderr, "[engine] %.*s\n", static_cast<int>(message.size()), message.data());
-}
+// Diagnostics only; failures are returned as EngineError. The program that links the engine defines this:
+// the desktop app writes to standard error, the Android app to the system log.
+void logMessage(std::string_view message);
 
 } // namespace tenbitrec::engine

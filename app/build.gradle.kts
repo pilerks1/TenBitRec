@@ -12,6 +12,7 @@ android {
     namespace = "com.pilerks1.tenbitrec"
     compileSdk = 37
     compileSdkMinor = 1
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
         applicationId = "com.pilerks1.tenbitrec"
@@ -20,6 +21,14 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "CAMERAX_VERSION", "\"${libs.versions.cameraX.get()}\"")
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+                targets += "engine_android"
+                // Only the engine is limited to arm64. ndk.abiFilters would also drop the other ABIs of CameraX's libraries.
+                abiFilters += "arm64-v8a"
+            }
+        }
     }
 
     buildTypes {
@@ -31,6 +40,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = libs.versions.cmake.get()
         }
     }
 
@@ -49,6 +65,8 @@ androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         val archiveMapping = tasks.register<Copy>("archiveReleaseMapping") {
             from(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
+            // The engine with its debug symbols, for reading native crashes.
+            from(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS)) { include("**/libtenbitrec_engine.so") }
             into(rootProject.layout.projectDirectory.dir("release-diagnostics/$appVersionCode-$appVersionName"))
         }
         tasks.named { it == "assembleRelease" || it == "bundleRelease" }.configureEach {

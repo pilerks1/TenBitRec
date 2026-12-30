@@ -19,6 +19,7 @@ add_executable(engine_desktop
     src/dng_metadata.cpp
     src/dng_opcodes.cpp
     src/dng_reader.cpp
+    src/engine_log.cpp
     src/file_dialogs.cpp
     src/harness.rc
     src/main.cpp

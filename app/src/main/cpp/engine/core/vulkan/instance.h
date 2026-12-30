@@ -5,10 +5,15 @@
 
 namespace tenbitrec::engine {
 
+enum class InstanceVersion {
+    Baseline, // the engine's own, so a shader or call that needs more fails validation
+    Highest,  // the loader's, to read everything the driver reports
+};
+
 // The Vulkan instance. Debug builds turn on the validation layer and log its messages.
 class Instance {
 public:
-    static Result<Instance> create();
+    static Result<Instance> create(InstanceVersion version = InstanceVersion::Baseline);
 
     Instance(Instance&& other) noexcept;
     Instance& operator=(Instance&& other) noexcept;

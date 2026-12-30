@@ -118,12 +118,16 @@ private fun CompatibilityRoute(
     hardwareEnabled: Boolean
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     CompatibilityScreen(
         state = state,
+        engineState = engineState,
         onNavigateBack = onNavigateBack,
         onNavigateUp = onNavigateUp,
         onRetry = viewModel::retry,
         onRefresh = viewModel::refresh,
+        onOpenEngine = viewModel::loadEngine,
+        onRefreshEngine = viewModel::refreshEngine,
         onShowDiagnostics = onShowDiagnostics,
         hardwareEnabled = hardwareEnabled
     )

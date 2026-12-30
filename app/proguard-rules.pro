@@ -29,3 +29,8 @@
     public static *** e(...);
 }
 
+
+# Native code finds this object and registers its functions by name (JNI_OnLoad in jni_bridge.cpp).
+-keep class com.pilerks1.tenbitrec.camera.processing.NativeEngineLibrary {
+    native <methods>;
+}

@@ -15,12 +15,6 @@ constexpr std::array kRequiredExtensions{VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAM
 // Lets debug builds carry shader source for RenderDoc.
 constexpr const char* kShaderDebugInfo = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
 
-bool hasExtension(const std::vector<VkExtensionProperties>& available, const char* name) {
-    return std::ranges::any_of(available, [name](const VkExtensionProperties& extension) {
-        return std::strcmp(static_cast<const char*>(extension.extensionName), name) == 0;
-    });
-}
-
 std::optional<std::uint32_t> findComputeQueue(VkPhysicalDevice device) {
     std::uint32_t count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
@@ -32,45 +26,6 @@ std::optional<std::uint32_t> findComputeQueue(VkPhysicalDevice device) {
         }
     }
     return std::nullopt;
-}
-
-// Empty when the device misses part of the baseline.
-std::optional<SelectedDevice> checkBaseline(VkPhysicalDevice device) {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(device, &properties);
-    const auto queueFamily = findComputeQueue(device);
-    if (properties.apiVersion < VK_API_VERSION_1_1 || !queueFamily) {
-        return std::nullopt;
-    }
-
-    std::uint32_t count = 0;
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
-    std::vector<VkExtensionProperties> available(count);
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, available.data());
-    if (!std::ranges::all_of(kRequiredExtensions,
-                             [&available](const char* name) { return hasExtension(available, name); })) {
-        return std::nullopt;
-    }
-
-    BaselineFeatures supported;
-    vkGetPhysicalDeviceFeatures2(device, &supported.features);
-    if (supported.timelineSemaphore.timelineSemaphore == VK_FALSE ||
-        supported.float16.shaderFloat16 == VK_FALSE ||
-        supported.storage16.storageBuffer16BitAccess == VK_FALSE) {
-        return std::nullopt;
-    }
-
-    SelectedDevice selected{.physicalDevice = device, .queueFamily = *queueFamily};
-    selected.extensions.assign(kRequiredExtensions.begin(), kRequiredExtensions.end());
-    if (hasExtension(available, kShaderDebugInfo)) {
-        selected.extensions.push_back(kShaderDebugInfo);
-    } else {
-#ifdef ENGINE_DEBUG
-        logMessage(
-            "The GPU lacks VK_KHR_shader_non_semantic_info, which debug shaders use, so they may fail");
-#endif
-    }
-    return selected;
 }
 
 bool isDiscrete(VkPhysicalDevice device) {
@@ -91,14 +46,75 @@ BaselineFeatures::BaselineFeatures() {
     features.pNext = &storage16;
 }
 
-Result<SelectedDevice> selectDevice(VkInstance instance) {
+std::vector<VkExtensionProperties> deviceExtensions(VkPhysicalDevice device) {
+    std::uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, available.data());
+    available.resize(count);
+    return available;
+}
+
+bool hasExtension(const std::vector<VkExtensionProperties>& available, const char* name) {
+    return std::ranges::any_of(available, [name](const VkExtensionProperties& extension) {
+        return std::strcmp(static_cast<const char*>(extension.extensionName), name) == 0;
+    });
+}
+
+std::vector<VkPhysicalDevice> rankedDevices(VkInstance instance) {
     std::uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     vkEnumeratePhysicalDevices(instance, &count, devices.data());
     devices.resize(count);
     std::ranges::stable_partition(devices, isDiscrete);
-    for (VkPhysicalDevice device : devices) {
+    return devices;
+}
+
+std::expected<SelectedDevice, std::string> checkBaseline(VkPhysicalDevice device) {
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    if (properties.apiVersion < VK_API_VERSION_1_1) {
+        return std::unexpected("Vulkan 1.1");
+    }
+    const auto queueFamily = findComputeQueue(device);
+    if (!queueFamily) {
+        return std::unexpected("a compute queue");
+    }
+    const auto available = deviceExtensions(device);
+    for (const char* name : kRequiredExtensions) {
+        if (!hasExtension(available, name)) {
+            return std::unexpected(name);
+        }
+    }
+
+    BaselineFeatures supported;
+    vkGetPhysicalDeviceFeatures2(device, &supported.features);
+    if (supported.timelineSemaphore.timelineSemaphore == VK_FALSE) {
+        return std::unexpected("timeline semaphores");
+    }
+    if (supported.float16.shaderFloat16 == VK_FALSE) {
+        return std::unexpected("16-bit float math");
+    }
+    if (supported.storage16.storageBuffer16BitAccess == VK_FALSE) {
+        return std::unexpected("16-bit storage buffers");
+    }
+
+    SelectedDevice selected{.physicalDevice = device, .queueFamily = *queueFamily};
+    selected.extensions.assign(kRequiredExtensions.begin(), kRequiredExtensions.end());
+    if (hasExtension(available, kShaderDebugInfo)) {
+        selected.extensions.push_back(kShaderDebugInfo);
+    } else {
+#ifdef ENGINE_DEBUG
+        logMessage(
+            "The GPU lacks VK_KHR_shader_non_semantic_info, which debug shaders use, so they may fail");
+#endif
+    }
+    return selected;
+}
+
+Result<SelectedDevice> selectDevice(VkInstance instance) {
+    for (VkPhysicalDevice device : rankedDevices(instance)) {
         if (auto selected = checkBaseline(device)) {
             return *selected;
         }

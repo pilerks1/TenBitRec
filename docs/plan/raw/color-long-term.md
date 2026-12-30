@@ -15,7 +15,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 - **Video use:** fast local check; verify cost on device.
 
 ### `1.3` Saturation mask & confidence ramp
-- **Choice:** smooth `smoothstep(t_start, t_full, v_norm)` ramp (`0` = valid, `1` = clipped; starting defaults `0.985` / `0.999`, calibrated on M2 flat fields) paired with spatially varying post-LSC/WB clip ceiling `C_c(x, y) = L_c(x, y) · g_c`.
+- **Choice:** smooth `smoothstep(t_start, t_full, v_norm)` ramp (`0` = valid, `1` = clipped; starting defaults `0.985` / `0.999`, calibrated on flat fields) paired with spatially varying post-LSC/WB clip ceiling `C_c(x, y) = L_c(x, y) · g_c`.
 - **Note:** packed `RAW10`/`RAW12` effective black/white/saturation codes must be validated against `RAW_SENSOR` (disable any packed format whose correspondence can't be established; never guess bit shifts).
 
 ### `1.4` Raw denoise *(pre-LSC, pre-WB)*

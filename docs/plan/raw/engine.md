@@ -6,10 +6,7 @@ What the engine gains to develop RAW frames for photos and video on the phone: t
 
 ## Native layout
 
-The phone build uses the same `app/src/main/cpp/engine/` project as the desktop app ([../../engine.md](../../engine.md#layout)). Two things are added beside it, in `app/src/main/cpp/`:
-
-- `CMakeLists.txt`: what Gradle's `externalNativeBuild` points at. It adds `engine/` and `android/`.
-- `android/`: JNI bridge, the native frame loop (AImageReader, pairing), RAW input tiers, encoder-buffer imports, hand-off buffers as direct ByteBuffers, Android logging.
+The phone build and its `app/src/main/cpp/android/` folder exist ([../../engine-android.md](../../engine-android.md)). `android/` gains the native frame loop (AImageReader, pairing), RAW input tiers, encoder-buffer imports, and hand-off buffers as direct ByteBuffers.
 
 `core/` gains pass backends and frame slots. `android/` and the root's `desktop/` stay thin platform layers around the engine. The engine contains no encoder, container, EXIF or DNG code (the DNG reader belongs to `desktop/`), and knows nothing about Camera2 objects: it receives packed descriptors and RAW pixels, and returns developed images. The frame loop in `android/` holds the Android objects (`AImage`, `AHardwareBuffer`) and hands `core/` pointers and descriptors.
 
@@ -35,7 +32,7 @@ The frame loop serves photos and video:
 
 ### Input tiers
 
-The engine reads RAW through one of three tiers, ranked by efficiency. The compatibility report tests tiers 1 and 2 on synthetic RAW buffers early ([compatibility-gpu.md](compatibility-gpu.md#zero-copy-input)), and its later camera probe confirms them on live ones ([../compatibility-camera-probe.md](../compatibility-camera-probe.md#zero-copy-input-on-real-camera-buffers)). The engine uses the most efficient tier the camera probe confirmed, and the copy tier always works. Using a lower tier because a higher one failed is an internal choice shown in the compatibility report, not a user setting. Every tier feeds the same first pass.
+The engine reads RAW through one of three tiers, ranked by efficiency. The compatibility report tests tiers 1 and 2 on synthetic RAW buffers first ([compatibility-gpu.md](compatibility-gpu.md#zero-copy-input)), and its later camera probe confirms them on live ones ([../compatibility-camera-probe.md](../compatibility-camera-probe.md#zero-copy-input-on-real-camera-buffers)). The engine uses the most efficient tier the camera probe confirmed, and the copy tier always works. Using a lower tier because a higher one failed is an internal choice shown in the compatibility report, not a user setting. Every tier feeds the same first pass.
 
 | Rank | Tier | How | CPU copy | Gate |
 | --- | --- | --- | --- | --- |

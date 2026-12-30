@@ -10,7 +10,7 @@ When a planned pipeline doc adds a device requirement or device check, add its r
 | --- | --- |
 | This doc | Device, display, audio, motion; the shared camera tables; CameraX; every reported key |
 | [raw/compatibility-tab.md](raw/compatibility-tab.md) | RAW mode support, RAW formats and sessions, sensor, color, noise, lens, capture keys |
-| [raw/compatibility-gpu.md](raw/compatibility-gpu.md) | GPU, memory, zero-copy input |
+| [raw/compatibility-gpu.md](raw/compatibility-gpu.md) | Memory per photo, pipeline cache, zero-copy input |
 | [raw/compatibility-encoders.md](raw/compatibility-encoders.md) | Encoders, output validation, zero-copy output, video capture |
 | [compatibility-camera-probe.md](compatibility-camera-probe.md) | Later work: everything that has to open the camera |
 
@@ -39,6 +39,7 @@ The existing `CompatibilityStatus` values. A key the phone doesn't list, or an A
 ### When tests run
 
 - **Output validation** ([raw/compatibility-encoders.md](raw/compatibility-encoders.md#output-validation)) decides which RAW-mode output formats may be offered. Once RAW mode ships photos, it runs in the first-launch required scan (`RequiredScanDialog`), with a time limit and progress.
+- **GPU tests** run when the RAW tab is first opened in a process, and on refresh there, like the existing shader test. Their results aren't saved, so a GPU driver problem can't affect the other tabs or a later launch.
 - **All other tests** run when the compatibility screen opens without saved results for the current test key, and on refresh.
 - Leaving the screen or the app cancels a running test, releases its codecs, buffers and GPU work, and keeps the finished results. The next open continues with the rest.
 - Files go to app-private temporary storage and are deleted afterward.
@@ -49,9 +50,8 @@ A new key reruns only its own part.
 
 | Part | Key |
 | --- | --- |
-| Queries, except the GPU tables | Today's environment key (`CompatibilityScanner.environment`) |
+| Queries, except the GPU tables, which aren't saved | Today's environment key (`CompatibilityScanner.environment`) |
 | Output validation | Environment key + codec name + output configuration + validation rules version. Never loads the engine |
-| GPU tables and GPU tests | Environment key + engine version + `VkPhysicalDeviceProperties.driverVersion`, because GPU drivers can update separately from Android. Read when the engine starts or the compatibility screen opens, never at app launch |
 
 ## Where the code goes
 
@@ -62,10 +62,10 @@ The report only formats results. Each decision it shows is computed by the code 
 | Reading camera characteristics | `CameraCatalog` and `CameraMetadata` (exist). `CameraMetadata` gains the result, session and full key lists | Everything that reads capabilities |
 | RAW formats, sizes, frame durations | `camera/camera2/RawStreamCapabilities.kt` (new) | `Camera2RawSessionManager`, `RawSettings`, gate |
 | Encoder capabilities | `camera/encoding/RawEncoderCapabilities.kt` (new) | `StillHeifEncoder`, `RawVideoEncoder`, `RawSettings`, gate |
-| GPU description | One coarse engine call, `RawProcessingEngine.describeDevice()`, returning a packed description | Gate |
+| GPU description | `RawProcessingEngine.describeDevice()` (exists) | Gate |
 | RAW-mode gate | `camera/processing/RawModeSupport.kt` (new), combining the three above | `CameraViewModel` |
 | Input and encoder tier choice | `camera/processing/ProcessingTierSelector.kt` (new) | `RawProcessingEngine`, both encoders |
-| Report tables | `data/compatibility/`: `DeviceReportCollector`, `RawReportCollector`, `EngineReportCollector`, `EncoderReportCollector` (new), beside `Camera2ReportCollector` | |
+| Report tables | `data/compatibility/`: `DeviceReportCollector`, `RawReportCollector`, `EncoderReportCollector` (new), beside `Camera2ReportCollector` and `EngineReportCollector` | |
 | Tests | `data/compatibility/`: `CompatibilityTests.kt` (order, cancellation, saved results), `OutputValidationTest.kt`, `EncoderTierTest.kt`, `RawImportTest.kt`, all through the real encoder and engine code | |
 
 - `CompatibilityReport` gains `raw: List<CompatibilityTable>`, camera tables per camera id, and a `tests` section holding each result with its key, time and the chosen tiers. `CompatibilityReportCodec` adds keys only.
@@ -209,8 +209,7 @@ Not in the report. The pipeline docs list them as device checks.
 Milestones are in [raw/design.md](raw/design.md#milestones). Raise `SCAN_RULES_VERSION` with each step that changes the scan.
 
 1. **Now, before any RAW work:** every query that needs no engine. That is all of this doc except the engine version and CPU features, all of [raw/compatibility-tab.md](raw/compatibility-tab.md) except results that depend on the engine or a calibration, and the encoder, video capture and buffer allocation queries in [raw/compatibility-encoders.md](raw/compatibility-encoders.md).
-2. **M2 (feasibility spike):** output validation, built as the report's own test, since the spike needs the same answers. It runs from the compatibility screen only.
-3. **M3 (engine in the app):** `describeDevice()`, the GPU and memory tables, CPU features, and the zero-copy import tests.
-4. **M5 (photos):** `RawModeSupport` gates RAW mode, and output validation joins the first-launch required scan.
-5. **M6 (video):** the video capture result gates recording. If M6 uses encoder tier 2, that tier's round trip lands here.
-6. **Later:** the other encoder tiers' round trips and the [camera probe](compatibility-camera-probe.md).
+2. **M4 (Camera2 RAW session):** the CPU features in the Device table.
+3. **M5 (photos):** `RawModeSupport` gates RAW mode, output validation is built on the real `StillHeifEncoder` and joins the first-launch required scan, and the memory and cache entries of [raw/compatibility-gpu.md](raw/compatibility-gpu.md#memory-and-cache) arrive.
+4. **M6 (video):** output validation covers `RawVideoEncoder`, and the video capture result gates recording. If M6 uses encoder tier 2, that tier's round trip lands here.
+5. **Later:** the zero-copy import tests, the other encoder tiers' round trips and the [camera probe](compatibility-camera-probe.md).

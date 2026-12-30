@@ -19,6 +19,22 @@ VmaAllocationCreateFlags allocationFlags(BufferAccess access) {
 
 } // namespace
 
+Result<BufferMemory> storageBufferMemory(const Device& device, BufferAccess access) {
+    const VkBufferCreateInfo bufferInfo{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                        .size = 1,
+                                        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+    const VmaAllocationCreateInfo allocationInfo{.flags = allocationFlags(access),
+                                                 .usage = VMA_MEMORY_USAGE_AUTO};
+    BufferMemory memory;
+    if (const VkResult result = vmaFindMemoryTypeIndexForBufferInfo(device.allocator(), &bufferInfo,
+                                                                    &allocationInfo, &memory.type);
+        result != VK_SUCCESS) {
+        return failVulkan(result, "choosing buffer memory");
+    }
+    vmaGetMemoryTypeProperties(device.allocator(), memory.type, &memory.properties);
+    return memory;
+}
+
 Result<Buffer> Buffer::create(const Device& device, VkDeviceSize size, VkBufferUsageFlags usage,
                               BufferAccess access, const char* name) {
     if ((usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0U && size > device.limits().maxStorageBufferRange) {
