@@ -30,6 +30,7 @@ enum class IssueCode(
     COMPATIBILITY_CACHE(R.string.issue_compatibility_cache, IssueSeverity.WARNING),
     CAPABILITY_QUERY(R.string.issue_capability_query, IssueSeverity.WARNING),
     ENGINE_UNAVAILABLE(R.string.issue_engine_unavailable, IssueSeverity.WARNING),
+    RAW_PHOTO(R.string.issue_raw_photo),
     TELEMETRY(R.string.issue_telemetry, IssueSeverity.WARNING),
     CRASH(R.string.issue_crash, IssueSeverity.INFO)
 }
@@ -47,6 +48,7 @@ enum class IssueCause(@StringRes val message: Int) {
     CAMERA_TEMPORARY(R.string.cause_camera_temporary),
     STORAGE_FULL(R.string.cause_storage_full),
     FILE_SIZE_LIMIT(R.string.cause_file_size_limit),
+    CAMERA_CLOSED(R.string.cause_camera_closed),
     CAMERA_STOPPED(R.string.cause_camera_stopped),
     INVALID_OUTPUT(R.string.cause_invalid_output),
     ENCODER_FAILED(R.string.cause_encoder_failed),

@@ -3,7 +3,8 @@ package com.pilerks1.tenbitrec
 import android.app.Application
 import android.content.Context
 import androidx.camera.core.CameraXConfig
-import com.pilerks1.tenbitrec.camera.camerax.DefaultBackCameraRepository
+import com.pilerks1.tenbitrec.camera.camerax.CameraXProvider
+import com.pilerks1.tenbitrec.camera.encoding.RawOutputCoordinator
 import com.pilerks1.tenbitrec.camera.processing.RawProcessingEngine
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityRepository
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityScanner
@@ -19,7 +20,9 @@ class TenBitRecApplication : Application(), CameraXConfig.Provider {
             EngineReportCollector(this, rawProcessingEngine, errorReporter), errorReporter)
     }
     /** Process-wide. Creating it loads nothing; the native library loads with its first call. */
-    private val rawProcessingEngine by lazy { RawProcessingEngine() }
+    val rawProcessingEngine by lazy { RawProcessingEngine() }
+    /** Process-wide, so photos finish after the camera screen is gone. */
+    val rawOutputCoordinator by lazy { RawOutputCoordinator(storageManager.media, errorReporter) }
 
     lateinit var errorReporter: ErrorReporter
         private set
@@ -32,7 +35,7 @@ class TenBitRecApplication : Application(), CameraXConfig.Provider {
         thread(name = "PreferencesPreload") { storageManager.preferences }
     }
 
-    override fun getCameraXConfig(): CameraXConfig = DefaultBackCameraRepository.cameraXConfig()
+    override fun getCameraXConfig(): CameraXConfig = CameraXProvider.config()
 }
 
 val Context.errorReporter: ErrorReporter
@@ -43,3 +46,9 @@ val Context.storageManager: StorageManager
 
 val Context.compatibilityRepository: CompatibilityRepository
     get() = (applicationContext as TenBitRecApplication).compatibilityRepository
+
+val Context.rawProcessingEngine: RawProcessingEngine
+    get() = (applicationContext as TenBitRecApplication).rawProcessingEngine
+
+val Context.rawOutputCoordinator: RawOutputCoordinator
+    get() = (applicationContext as TenBitRecApplication).rawOutputCoordinator

@@ -20,7 +20,8 @@ internal fun ZoomControlPanel(
     zoomState: CameraZoomState,
     onZoomRatioChange: (Float) -> Unit,
     onSelectZoomLens: (String) -> Unit,
-    axis: AxisSpec
+    axis: AxisSpec,
+    enabled: Boolean
 ) {
     val scale = remember(zoomState.minRatio, zoomState.maxRatio, zoomState.inventory) { CameraSliderScales.zoom(zoomState) }
     val lenses = zoomState.shortcuts
@@ -34,7 +35,11 @@ internal fun ZoomControlPanel(
                 val selected = abs(zoomState.ratio - lensRatio) < 0.005f
                 SliderActionButton(
                     text = CameraSliderScales.formatZoomFactor(lensRatio),
-                    stage = if (selected) ControlStage.ON else ControlStage.OFF,
+                    stage = when {
+                        !enabled -> ControlStage.UNAVAILABLE
+                        selected -> ControlStage.ON
+                        else -> ControlStage.OFF
+                    },
                     onClick = { onSelectZoomLens(lens.cameraId) }
                 )
             }
@@ -50,6 +55,7 @@ internal fun ZoomControlPanel(
                 contentDescription = stringResource(R.string.ui_zoom),
                 ruler = scale.ruler,
                 layoutLabels = scale.layoutLabels,
+                enabled = enabled,
                 axisReservation = axisReservation,
                 modifier = Modifier.fillMaxSize()
             )

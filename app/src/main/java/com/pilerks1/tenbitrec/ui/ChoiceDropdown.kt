@@ -139,7 +139,7 @@ fun <T> ChoiceDropdown(
  * unless that window also asks to hide them, matching SystemUiManagement on the host screen.
  */
 @Composable
-private fun PopupSystemBarsHidden() {
+internal fun PopupSystemBarsHidden() {
     val view = LocalView.current
     DisposableEffect(view) {
         view.doOnAttach { attached ->

@@ -1,5 +1,6 @@
 package com.pilerks1.tenbitrec.ui.camera.controls
 
+import android.util.Range
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,9 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.ExposureCompensationControlPanel
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.FocusControlPanel
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.IsoPanel
+import com.pilerks1.tenbitrec.ui.camera.controls.panels.RawResolutionPanel
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.ResolutionControlPanel
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.ShutterControlPanel
 import com.pilerks1.tenbitrec.ui.camera.controls.panels.TintControlPanel
@@ -65,8 +68,15 @@ internal fun CameraControlPanelContent(
                     onZoomRatioChange = { actions.onEvent(CameraUiEvent.SetZoomRatio(it)) },
                     onSelectZoomLens = { actions.onEvent(CameraUiEvent.SelectZoomLens(it)) },
                     axis = axis,
+                    // RAW mode is 1x only.
+                    enabled = uiState.captureMode == CaptureMode.CAMERAX
                 )
-                CameraControlPanel.RESOLUTION -> ResolutionControlPanel(
+                CameraControlPanel.RESOLUTION -> if (uiState.captureMode == CaptureMode.RAW) uiState.rawCamera?.let { camera ->
+                    RawResolutionPanel(camera, state, axis, controlsEnabled) { fps ->
+                        actions.onManualControlsChange { it.copy(fpsRange = Range(fps, fps)) }
+                        onFinished()
+                    }
+                } else ResolutionControlPanel(
                     selectedResolution = uiState.selectedResolution,
                     selectedAspectRatio = uiState.selectedAspectRatio,
                     state = state,

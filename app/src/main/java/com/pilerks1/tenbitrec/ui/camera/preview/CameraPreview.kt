@@ -1,9 +1,8 @@
 package com.pilerks1.tenbitrec.ui.camera.preview
 
 import android.os.SystemClock
+import android.view.Surface
 import androidx.camera.compose.CameraXViewfinder
-import androidx.camera.core.MeteringPoint
-import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.viewfinder.compose.MutableCoordinateTransformer
 import androidx.compose.foundation.background
@@ -31,12 +30,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pilerks1.tenbitrec.camera.camera2.RawStreamCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraZoomState
 import com.pilerks1.tenbitrec.camera.model.MeteringAnchor
 import com.pilerks1.tenbitrec.camera.model.MeteringMode
+import com.pilerks1.tenbitrec.camera.model.MeteringTarget
 import com.pilerks1.tenbitrec.camera.model.NANOS_PER_SECOND
 import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
 import com.pilerks1.tenbitrec.ui.camera.layout.LayoutRect
@@ -52,11 +54,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Camera preview composable. Layout and capture rotation are owned outside this component.
+ * Camera preview composable. Layout and capture rotation are owned outside this component. [rawStream] is
+ * set in RAW mode, whose preview appears once CameraX's is gone.
  */
 @Composable
 fun CameraPreview(
     surfaceRequest: SurfaceRequest?,
+    rawStream: RawStreamCapabilities?,
+    onRawSurface: (Surface?) -> Unit,
     recordingDurationNanos: StateFlow<Long>,
     isRecording: Boolean,
     expandedPanelBounds: LayoutRect?,
@@ -64,6 +69,7 @@ fun CameraPreview(
     meteringState: RegionalMeteringState,
     onEvent: (CameraUiEvent) -> Unit,
     placeholderLabel: String?,
+    photoCount: Int,
     modifier: Modifier = Modifier
 ) {
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -71,14 +77,16 @@ fun CameraPreview(
     val currentZoom by rememberUpdatedState(zoomState)
     val currentMetering by rememberUpdatedState(meteringState)
     val currentOnEvent by rememberUpdatedState(onEvent)
-    val currentSurfaceRequest by rememberUpdatedState(surfaceRequest)
+    val view = LocalView.current
     val currentExcludedBounds by rememberUpdatedState(expandedPanelBounds)
 
     // Use a lambda: local function references compare equal across recompositions and can
     // retain the initial null SurfaceRequest inside rememberUpdatedState.
-    val currentPointAt by rememberUpdatedState<(MeteringAnchor) -> MeteringPoint?> { anchor ->
+    val currentTargetAt by rememberUpdatedState<(MeteringAnchor) -> MeteringTarget?> { anchor ->
         val request = surfaceRequest
-        if (request == null || previewSize.width == 0 || previewSize.height == 0) {
+        if (request == null && rawStream != null) {
+            rawMeteringTarget(anchor, rawStream.sensorOrientation, view.display?.rotation ?: Surface.ROTATION_0)
+        } else if (request == null || previewSize.width == 0 || previewSize.height == 0) {
             null
         } else {
             val surfaceOffset = with(coordinateTransformer) {
@@ -87,9 +95,7 @@ fun CameraPreview(
             if (!surfaceOffset.x.isFinite() || !surfaceOffset.y.isFinite()) {
                 null
             } else {
-                SurfaceOrientedMeteringPointFactory(
-                    request.resolution.width.toFloat(), request.resolution.height.toFloat()
-                ).createPoint(surfaceOffset.x, surfaceOffset.y)
+                MeteringTarget(surfaceOffset.x / request.resolution.width, surfaceOffset.y / request.resolution.height)
             }
         }
     }
@@ -105,8 +111,8 @@ fun CameraPreview(
         snapshotFlow { currentZoom.ratio }.drop(1).collectLatest {
             delay((lastRemap + 500L - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             val active = currentMetering
-            val point = active.anchor?.let(currentPointAt) ?: return@collectLatest
-            currentOnEvent(CameraUiEvent.RemapMetering(point, active.generation, active.requestId))
+            val target = active.anchor?.let(currentTargetAt) ?: return@collectLatest
+            currentOnEvent(CameraUiEvent.RemapMetering(target, active.generation, active.requestId))
             lastRemap = SystemClock.elapsedRealtime()
         }
     }
@@ -120,13 +126,13 @@ fun CameraPreview(
             // panel updates never restart a gesture in progress.
             .pointerInput(Unit) {
                 fun start(offset: Offset, mode: MeteringMode) {
-                    if (currentSurfaceRequest == null || size.width == 0 || size.height == 0) return
+                    if (size.width == 0 || size.height == 0) return
                     val anchor = MeteringAnchor(
                         (offset.x / size.width).coerceIn(0f, 1f),
                         (offset.y / size.height).coerceIn(0f, 1f)
                     )
-                    val point = currentPointAt(anchor) ?: return
-                    currentOnEvent(CameraUiEvent.StartMetering(point, anchor, mode, currentMetering.generation))
+                    val target = currentTargetAt(anchor) ?: return
+                    currentOnEvent(CameraUiEvent.StartMetering(target, anchor, mode, currentMetering.generation))
                 }
                 detectPreviewGestures(
                     excludedBounds = { currentExcludedBounds },
@@ -148,6 +154,8 @@ fun CameraPreview(
                 coordinateTransformer = coordinateTransformer,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (rawStream != null && placeholderLabel == null) {
+            RawPreview(rawStream.previewSize, onRawSurface, Modifier.fillMaxSize())
         } else {
             Box(
                 modifier = Modifier
@@ -168,6 +176,8 @@ fun CameraPreview(
                 }
             }
         }
+
+        ShutterFlash(photoCount, Modifier.fillMaxSize())
 
         meteringState.anchor?.let { anchor ->
             val x = anchor.x * previewSize.width

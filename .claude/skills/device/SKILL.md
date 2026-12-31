@@ -27,7 +27,7 @@ pwsh -NoProfile -File .claude/skills/device/tbr-device.ps1 <action> [args]
 | `tap-text <label>`, `tap <x> <y>`, `swipe x1 y1 x2 y2 [ms]`, `key KEYCODE_BACK` | input; `tap-text` scrolls to a label that is off screen |
 | `wait-text <seconds> <label>` | waits until a label is on screen, and fails when the time is up |
 | `camera` | open camera clients and configured streams (size, format, dataspace) |
-| `frame` | what the camera reported for its latest frame: stabilization, FPS range, frame duration, exposure, ISO |
+| `frame` | the latest request the camera service has, not the capture result (the app's own SS and ISO stats are results): stabilization, FPS range, frame duration, exposure, ISO, AE mode, lock and compensation, focus, zoom, metering regions |
 | `codecs` | video encoders by media type, hardware or software |
 | `recordings [n] [pull]` | newest n recordings; `pull` copies them to the output folder |
 | `prefs` | lists app private files, including `no_backup` (error history), and prints shared prefs (debug builds only) |

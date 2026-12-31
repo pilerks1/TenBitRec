@@ -50,7 +50,7 @@ internal fun CameraXSettingsPage(
         )
 
         SectionDivider()
-        GammaSettingsSection(state.gammaSettings, listOf(GammaMode.AUTO) + state.cameraCapabilities?.gammaModes.orEmpty()) {
+        GammaSettingsSection(state.gammaSettings, listOf(GammaMode.AUTO) + state.cameraXCapabilities?.gammaModes.orEmpty()) {
             onEvent(CameraUiEvent.SetGammaSettings(it))
         }
 
@@ -72,14 +72,13 @@ internal fun CameraXSettingsPage(
             onFrameRateChange = { onEvent(CameraUiEvent.SetPreviewFrameRate(it)) },
             onDynamicRangeChange = { onEvent(CameraUiEvent.SetPreviewDynamicRange(it)) }
         )
-        DisplaySettingsRows(state, onEvent)
 
         SectionDivider()
 
         Camera2SettingsSection(
             settings = state.camera2Settings,
-            capabilities = state.cameraCapabilities?.camera2Modes,
-            isManualFocus = state.manualControlsState.isManualFocus,
+            capabilities = state.cameraXCapabilities?.camera2Modes,
+            isManualFocus = state.cameraXControls.isManualFocus,
             onOverrideEnabledChange = { control, enabled ->
                 onEvent(CameraUiEvent.SetCamera2OverrideEnabled(control, enabled))
             },

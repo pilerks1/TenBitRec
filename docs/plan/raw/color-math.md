@@ -86,7 +86,7 @@ The photo graph's two dispatches stay as they are. Changes that later stages bri
         );
     }
     ```
-  - `RAW14` (API 37+, 4 px/7 B): bytes 0–3 = `P0..P3[13:6]`, bytes 4–6 = packed 4×6 LSBs (verify exact Android bit order and effective codes in M4). Benchmark `4×2` threads for `RAW10`/`RAW14` to share packed groups.
+  - `RAW14` (API 37+, 4 px/7 B): bytes 0–3 = `P0..P3[13:6]`, bytes 4–6 = packed 4×6 LSBs (bit order per Android's documentation, not yet seen on a phone). Benchmark `4×2` threads for `RAW10`/`RAW14` to share packed groups.
 
 ## 5. Lens shading and white balance from Android
 

@@ -83,7 +83,7 @@ internal object SettingsDimensions {
     val sectionTitleBottomPadding = 8.dp
     val commonBottomPadding = 8.dp
     val captureTypeVerticalPadding = 12.dp
-    val captureTypeItemMinWidth = 96.dp
+    val captureTypeItemWidth = 96.dp
     val captureTypeItemHeight = 40.dp
 }
 

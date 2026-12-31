@@ -5,8 +5,8 @@ import android.os.SystemClock
 import com.pilerks1.tenbitrec.camera.model.NANOS_PER_SECOND
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
-import com.pilerks1.tenbitrec.data.storage.RecordingDestination
-import com.pilerks1.tenbitrec.data.storage.RecordingStorageManager
+import com.pilerks1.tenbitrec.data.storage.MediaDestination
+import com.pilerks1.tenbitrec.data.storage.MediaStorageManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicLong
 class StatsManager(
     context: Context,
     private val telemetryStore: TelemetryStore,
-    private val recordingStorage: RecordingStorageManager,
+    private val mediaStorage: MediaStorageManager,
     private val reporter: ErrorReporter
 ) {
     private val thermalManager = ThermalManager(context, reporter)
@@ -220,7 +220,7 @@ class StatsManager(
         lastStoragePollMs = now
         lastPolledStorageGeneration = requested.storageGeneration
         val availableBytes = withContext(Dispatchers.IO) {
-            recordingStorage.availableBytes(RecordingDestination.fromStorageUri(requested.uri))
+            mediaStorage.availableBytes(MediaDestination.fromStorageUri(requested.uri))
         }
         telemetryStore.updateStorage { current ->
             if (current.storageGeneration != requested.storageGeneration) current

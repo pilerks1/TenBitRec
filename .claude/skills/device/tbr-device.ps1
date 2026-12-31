@@ -171,12 +171,16 @@ switch ($Action) {
     "key" { Invoke-Adb shell input keyevent $Rest[0] }
     "camera" {
         # Open camera clients and configured streams (size, format, dataspace).
-        Invoke-Adb shell dumpsys media.camera | Select-String -Pattern "Active Camera Clients|Device \d+ is open|Client package|Stream\[\d+\]|Dims:|Dataspace|dataspace" | Select-Object -First 60 | ForEach-Object { $_.Line.Trim() }
+        # The service keeps the last session's dump after it closes, so that part is cut off.
+        $dump = @(Invoke-Adb shell dumpsys media.camera)
+        $old = [Array]::FindIndex([string[]]$dump, [Predicate[string]]{ param($l) $l -match "Dumpsys from previous open session" })
+        if ($old -ge 0) { $dump = $dump[0..([Math]::Max($old - 1, 0))] }
+        $dump | Select-String -Pattern "Active Camera Clients|Device \d+ is open|Client package|Stream\[\d+\]|Dims:|Dataspace|dataspace" | Select-Object -First 60 | ForEach-Object { $_.Line.Trim() }
     }
     "frame" {
-        # Values the camera reported for its latest frame, which can differ from what the UI shows.
+        # Values of the latest request, which can differ from the capture result: the camera limits ISO, for example.
         $dump = Invoke-Adb shell dumpsys media.camera
-        foreach ($key in "control.videoStabilizationMode", "lens.opticalStabilizationMode", "control.aeTargetFpsRange", "sensor.frameDuration", "sensor.exposureTime", "sensor.sensitivity") {
+        foreach ($key in "control.videoStabilizationMode", "lens.opticalStabilizationMode", "control.aeTargetFpsRange", "sensor.frameDuration", "sensor.exposureTime", "sensor.sensitivity", "control.aeMode", "control.aeLock", "control.aeExposureCompensation", "control.afMode", "lens.focusDistance", "control.zoomRatio", "control.aeRegions", "control.afRegions") {
             $hit = $dump | Select-String -CaseSensitive -SimpleMatch "$key (" -Context 0, 1 | Select-Object -First 1
             "{0,-32} {1}" -f $key, $(if ($hit) { $hit.Context.PostContext[0].Trim() } else { "not in this dump; retry" })
         }

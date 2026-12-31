@@ -9,7 +9,7 @@ import android.hardware.camera2.CaptureRequest
 import kotlin.math.roundToInt
 
 /** Raw reported metadata. App control availability is a separate projection. */
-class CameraMetadata(private val characteristics: CameraCharacteristics) {
+class CameraMetadata(internal val characteristics: CameraCharacteristics) {
     operator fun <T> get(key: CameraCharacteristics.Key<T>): T? = characteristics.get(key)
     val requestKeys: List<CaptureRequest.Key<*>> get() = characteristics.availableCaptureRequestKeys.orEmpty().toList()
     val physicalCameraIds: Set<String> get() = characteristics.physicalCameraIds.toSet()

@@ -1,6 +1,7 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
 import android.util.Range
+import com.pilerks1.tenbitrec.camera.camera2.RawFrameRates
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.ExposureMode
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
@@ -40,6 +41,7 @@ object ManualControlsTransitions {
             newState = completeRequiredValues(newState, caps, exposureDefaults)
         }
 
+        if (caps?.raw != null) newState = withRawFrameRate(newState, caps)
         val triggersRebind = newState.isManualFps != oldState.isManualFps
         return Pair(LowLightBoostPolicy.normalize(
             clearInactiveValues(newState), caps?.supportsLowLightBoost == true, selectedFps, previewFpsRange
@@ -64,6 +66,12 @@ object ManualControlsTransitions {
         selectedFps = selectedFps,
         previewFpsRange = previewFpsRange
     ) { state }.first
+
+    /** RAW mode always has one frame rate; leaving full manual moves it to the nearest one AE can use. */
+    fun withRawFrameRate(state: ManualControlsState, caps: CameraCapabilities): ManualControlsState {
+        val fps = RawFrameRates.nearest(state.fpsRange?.upper ?: RawFrameRates.DEFAULT_FPS, state, caps)
+        return state.copy(isManualFps = true, fpsRange = Range(fps, fps))
+    }
 
     /** Fills values required by full manual exposure and by manual white balance. */
     private fun completeRequiredValues(

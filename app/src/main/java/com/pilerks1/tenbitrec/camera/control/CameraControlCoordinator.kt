@@ -1,16 +1,17 @@
-package com.pilerks1.tenbitrec.camera.camerax
+package com.pilerks1.tenbitrec.camera.control
 
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.os.SystemClock
 import android.util.Range
-import androidx.camera.core.MeteringPoint
+import com.google.common.util.concurrent.ListenableFuture
 import com.pilerks1.tenbitrec.camera.camera2.CameraFrameMetadata
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestCompiler
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestOverrides
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestSupersededException
 import com.pilerks1.tenbitrec.camera.camera2.CameraResultReader
-import com.pilerks1.tenbitrec.camera.camera2.InteropSettings
+import com.pilerks1.tenbitrec.camera.camera2.IspRequestSettings
+import com.pilerks1.tenbitrec.camera.camera2.RawPhotoExposure
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
 import com.pilerks1.tenbitrec.camera.model.ExposureMode
@@ -18,6 +19,7 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.MeteringAnchor
 import com.pilerks1.tenbitrec.camera.model.MeteringMode
+import com.pilerks1.tenbitrec.camera.model.MeteringTarget
 import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
 import com.pilerks1.tenbitrec.camera.model.UNITY_POST_RAW_SENSITIVITY_BOOST
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
@@ -46,18 +48,18 @@ import kotlinx.coroutines.withTimeout
 
 data class DesiredCameraState(
     val controls: CameraControlValues,
-    val settings: InteropSettings,
+    val settings: IspRequestSettings,
     val capabilities: CameraCapabilities?,
     val selectedFps: Int,
     val previewFpsRange: Range<Int>? = null
 )
 
-/** Serializes submissions, native CameraX controls and result-driven exposure handoffs. */
+/** Serializes one backend's submissions, its zoom, boost and metering, and result-driven exposure handoffs. */
 class CameraControlCoordinator(private val results: CameraResultReader, private val reporter: ErrorReporter) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val mutex = Mutex()
     private val signal = Channel<Unit>(Channel.CONFLATED)
-    private var backend: CameraXRequestBackend? = null
+    private var backend: CameraRequestBackend? = null
     private var desired: DesiredCameraState? = null
     private var revision = 0L
     private var immediate = false
@@ -76,7 +78,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     val lowLightBoostRequest = _lowLightBoostRequest.asStateFlow()
     private val _meteringState = MutableStateFlow(RegionalMeteringState())
     val meteringState = _meteringState.asStateFlow()
-    private var meteringPoint: MeteringPoint? = null
+    private var meteringTarget: MeteringTarget? = null
     private var meteringRevision = 0L
     private var appliedMeteringRevision = 0L
     private var nextMeteringId = 0L
@@ -120,15 +122,20 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         }
     }
 
-    fun attach(attachment: CameraXRequestBackend) {
-        detach()
+    fun attach(attachment: CameraRequestBackend) {
+        reset()
         backend = attachment
         _lowLightBoostRequest.value = LowLightBoostRequestState(generation = attachment.generation)
         _meteringState.value = RegionalMeteringState(generation = attachment.generation)
         // The owner supplies a capability-adapted desired state after binding.
     }
 
-    fun detach() {
+    /** Ignored unless [attachment] is the attached one, so no pipeline can disconnect another. */
+    fun detach(attachment: CameraRequestBackend?) {
+        if (backend === attachment) reset()
+    }
+
+    private fun reset() {
         clearMetering(0L)
         appliedMeteringRevision = meteringRevision
         transitionVersion++
@@ -161,7 +168,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         CameraRequestCompiler.focusMode(state.controls, state.settings, state.capabilities)
 
     private fun restartMetering() {
-        if (meteringPoint == null) return
+        if (meteringTarget == null) return
         meteringMonitor = null
         meteringRevision++
     }
@@ -186,7 +193,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         _lowLightBoostRequest.value = LowLightBoostRequestState(generation = backend?.generation)
     }
 
-    private suspend fun reconcileLowLightBoost(attachment: CameraXRequestBackend, enabled: Boolean) {
+    private suspend fun reconcileLowLightBoost(attachment: CameraRequestBackend, enabled: Boolean) {
         ensureCurrent(attachment)
         if (enabled != boostRequested) throw CameraRequestSupersededException()
         if (attemptedBoostRevision == boostRevision) return
@@ -194,7 +201,9 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         attemptedBoostRevision = version
         try {
             coroutineScope {
-                val request = async(start = CoroutineStart.UNDISPATCHED) { attachment.setLowLightBoost(enabled) }
+                val request = async(start = CoroutineStart.UNDISPATCHED) {
+                    (attachment as? ZoomAndBoostBackend)?.setLowLightBoost(enabled)
+                }
                 val superseded = async { boostChanges.first { it != version } }
                 try {
                     select {
@@ -210,7 +219,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         } catch (superseded: CameraRequestSupersededException) {
             throw superseded
         } catch (cancelled: CancellationException) {
-            // Cancelling the await does not undo a CameraX request. Reconcile the latest intent.
+            // Cancelling the await does not undo a submitted request. Reconcile the latest intent.
             if (backend === attachment && version == boostRevision) {
                 attemptedBoostRevision = null
             }
@@ -226,16 +235,16 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     }
 
     // Native zoom supersedes earlier zoom requests without waiting for exposure submissions.
-    fun setZoomRatio(ratio: Float): com.google.common.util.concurrent.ListenableFuture<Void>? {
+    fun setZoomRatio(ratio: Float): ListenableFuture<Void>? {
         onZoomChanged()
-        return backend?.setZoomRatio(ratio)
+        return (backend as? ZoomAndBoostBackend)?.setZoomRatio(ratio)
     }
 
     private fun onZoomChanged() {
         if (_meteringState.value.mode == MeteringMode.TEMPORARY) cancelMetering()
     }
 
-    fun startMetering(point: MeteringPoint, anchor: MeteringAnchor, mode: MeteringMode, generation: Long) {
+    fun startMetering(target: MeteringTarget, anchor: MeteringAnchor, mode: MeteringMode, generation: Long) {
         val attachment = backend ?: return
         if (attachment.generation != generation) return
         val state = desired ?: return
@@ -244,19 +253,19 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
             cancelMetering()
             return
         }
-        meteringPoint = point
+        meteringTarget = target
         meteringMonitor = null
         meteringRevision++
         _meteringState.value = RegionalMeteringState(generation, ++nextMeteringId, mode, anchor, flags)
         signal.trySend(Unit)
     }
 
-    fun remapMetering(point: MeteringPoint, generation: Long, requestId: Long) {
+    fun remapMetering(target: MeteringTarget, generation: Long, requestId: Long) {
         val current = _meteringState.value
         if (current.mode != MeteringMode.PERSISTENT || current.generation != generation ||
             current.requestId != requestId
         ) return
-        meteringPoint = point
+        meteringTarget = target
         meteringRevision++
         signal.trySend(Unit)
     }
@@ -268,33 +277,33 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     }
 
     private fun clearMetering(generation: Long) {
-        meteringPoint = null
+        meteringTarget = null
         meteringMonitor = null
         meteringRevision++
         _meteringState.value = RegionalMeteringState(generation = generation)
     }
 
-    private suspend fun reconcileMetering(attachment: CameraXRequestBackend, state: DesiredCameraState) {
+    private suspend fun reconcileMetering(attachment: CameraRequestBackend, state: DesiredCameraState) {
         val current = _meteringState.value
         val flags = if (current.mode == null) 0 else meteringFlags(state.controls, state.capabilities, focusMode(state))
         if (current.mode != null && flags != current.eligibleFlags) {
             meteringMonitor = null
             meteringRevision++
             if (flags == 0) {
-                meteringPoint = null
+                meteringTarget = null
                 _meteringState.value = RegionalMeteringState(generation = attachment.generation)
             } else _meteringState.value = current.copy(eligibleFlags = flags)
         }
         if (appliedMeteringRevision == meteringRevision) return
         val version = meteringRevision
-        val point = meteringPoint
+        val target = meteringTarget
         meteringMonitor = null
         try {
             attachment.cancelMetering()
             ensureCurrent(attachment)
             if (version != meteringRevision) return
-            if (point != null && flags != 0) {
-                attachment.applyMetering(point, flags)
+            if (target != null && flags != 0) {
+                attachment.applyMetering(target, flags)
                 ensureCurrent(attachment)
                 if (version != meteringRevision) return
                 if (_meteringState.value.mode == MeteringMode.TEMPORARY) {
@@ -325,7 +334,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     private fun snapshot(state: DesiredCameraState, lock: Boolean? = null): CameraRequestOverrides =
         CameraRequestCompiler.compile(state.controls, state.settings, state.capabilities, lock)
 
-    private suspend fun submit(attachment: CameraXRequestBackend, state: DesiredCameraState, lock: Boolean? = null) {
+    private suspend fun submit(attachment: CameraRequestBackend, state: DesiredCameraState, lock: Boolean? = null) {
         ensureCurrent(attachment)
         val supportsBoost = state.capabilities?.supportsLowLightBoost == true
         val enableBoost = state.boostEnabled()
@@ -334,6 +343,18 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         ensureCurrent(attachment)
         if (supportsBoost && enableBoost) reconcileLowLightBoost(attachment, true)
         lastSubmissionMs = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Sends any change that is still waiting, then the photo, so it has the settings on screen. Throws
+     * CameraRequestSupersededException when the camera is gone first.
+     */
+    suspend fun capturePhoto(photoId: Long) = mutex.withLock {
+        val attachment = backend ?: throw CameraRequestSupersededException()
+        val photos = attachment as? PhotoBackend ?: throw CameraRequestSupersededException()
+        val state = desired ?: throw CameraRequestSupersededException()
+        submit(attachment, state)
+        photos.capturePhoto(photoId, RawPhotoExposure.compile(snapshot(state), state.controls, state.capabilities))
     }
 
     suspend fun transition(
@@ -407,7 +428,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         previous: CameraControlValues,
         target: DesiredCameraState,
         waitToLockAe: Boolean,
-        attachment: CameraXRequestBackend,
+        attachment: CameraRequestBackend,
         checkCurrent: () -> Unit
     ): CameraControlValues {
         val caps = requireNotNull(target.capabilities)
@@ -431,15 +452,19 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
                     ?: error("No current exposure result available")
             }
             checkCurrent()
-            val heldIso = held[CaptureResult.SENSOR_SENSITIVITY]
+            val reportedIso = held[CaptureResult.SENSOR_SENSITIVITY]
                 ?: error("No reported sensor sensitivity")
             val heldShutter = held[CaptureResult.SENSOR_EXPOSURE_TIME]
                 ?: error("No reported exposure time")
-            val heldBoost = held[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]
+            val reportedBoost = held[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]
                 // Forced Post RAW control may have no reported gain; use unity.
                 ?: if (caps.supportsPostRawSensitivityBoost) {
                     previous.postRawSensitivityBoost ?: UNITY_POST_RAW_SENSITIVITY_BOOST
                 } else null
+            // Only a reported boost counts here: RAW mode's own gain is already part of the ISO it requested.
+            val rawIso = caps.raw?.split(reportedIso, held[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST])
+            val heldIso = rawIso?.analogIso ?: reportedIso
+            val heldBoost = rawIso?.digitalGain ?: reportedBoost
             val handoff = resolved.copy(
                 isoValue = if (resolved.isManualIso) heldIso else null,
                 ssValueNanos = if (resolved.isManualSs) heldShutter else null,
@@ -476,7 +501,8 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
                     } ?: heldBoost
                 } else null
             )
-            if (newMode == ExposureMode.FULL_MANUAL && resolved.isManualFps) {
+            // RAW mode's frame rate comes only from its own slider.
+            if (newMode == ExposureMode.FULL_MANUAL && resolved.isManualFps && caps.raw == null) {
                 resolved = resolved.copy(fpsRange = manualFps(resolved, caps, target.selectedFps))
             }
         }
@@ -487,7 +513,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     }
 
     private suspend fun submitAndAwait(
-        attachment: CameraXRequestBackend,
+        attachment: CameraRequestBackend,
         state: DesiredCameraState,
         mode: ExposureMode,
         lock: Boolean? = null
@@ -499,7 +525,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     }
 
     private suspend fun awaitFrame(
-        attachment: CameraXRequestBackend,
+        attachment: CameraRequestBackend,
         after: Long,
         predicate: (CameraFrameMetadata) -> Boolean
     ): CameraFrameMetadata = results.latest.filterNotNull().first {
@@ -507,14 +533,14 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         it.generation == attachment.generation && it.frameNumber > after && predicate(it)
     }
 
-    internal fun isCurrent(attachment: CameraXRequestBackend): Boolean = backend === attachment
+    internal fun isCurrent(attachment: CameraRequestBackend): Boolean = backend === attachment
 
-    private fun ensureCurrent(attachment: CameraXRequestBackend) {
+    private fun ensureCurrent(attachment: CameraRequestBackend) {
         if (backend !== attachment) throw CameraRequestSupersededException()
     }
 
     fun close() {
-        detach()
+        reset()
         signal.close()
         scope.cancel()
     }

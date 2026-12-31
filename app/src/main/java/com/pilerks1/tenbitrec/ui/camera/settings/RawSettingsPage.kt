@@ -21,10 +21,11 @@ import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.RawCameraSettings
 import com.pilerks1.tenbitrec.camera.model.RawCaptureType
-import com.pilerks1.tenbitrec.camera.model.RawFormat
 import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RawStepSection
 import com.pilerks1.tenbitrec.ui.ChoiceRow
+import com.pilerks1.tenbitrec.camera.camera2.RawFrameRates
+import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
 import com.pilerks1.tenbitrec.ui.style.HeadingDimensions
@@ -53,6 +54,7 @@ internal fun RawSettingsPage(state: CameraUiState, onEvent: (CameraUiEvent) -> U
                 contentAlignment = Alignment.Center) {
                 CaptureTypeSelector(
                     selected = types[pagerState.targetPage],
+                    position = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it.ordinal) } }
                 )
             }
@@ -73,11 +75,7 @@ internal fun RawSettingsPage(state: CameraUiState, onEvent: (CameraUiEvent) -> U
 /** Set by the one camera session and preview, whichever type is captured. */
 @Composable
 private fun RawSharedSections(state: CameraUiState, onEvent: (CameraUiEvent) -> Unit) {
-    SectionTitle(stringResource(R.string.ui_preview))
-    // The RAW session check decides which ranges work, so there is nothing to choose until it exists.
-    ChoiceRow(stringResource(R.string.ui_dynamic_range), stringResource(R.string.ui_auto),
-        choices = emptyList<Pair<Unit, String>>(), onSelect = {}, enabled = false)
-    DisplaySettingsRows(state, onEvent)
+    RawPreviewSection(state) { onEvent(CameraUiEvent.SetRawSettings(state.rawSettings.copy(camera = it))) }
 
     SectionDivider()
     RawCameraSection(state) { onEvent(CameraUiEvent.SetRawSettings(state.rawSettings.copy(camera = it))) }
@@ -97,18 +95,44 @@ private fun RawCaptureTypeSections(type: RawCaptureType, settings: RawSettings, 
 }
 
 @Composable
+private fun RawPreviewSection(state: CameraUiState, onChange: (RawCameraSettings) -> Unit) {
+    val camera = state.rawSettings.camera
+    // Every range the camera lists, up to what the RAW stream delivers at its size, in the CameraX tab's order.
+    val capabilities = state.rawCamera?.capabilities
+    val frameRates = capabilities?.fpsRanges.orEmpty().sortedWith(compareBy({ it.lower }, { it.upper }))
+    SectionTitle(stringResource(R.string.ui_preview))
+    // The camera's own processing (ISP) is the only source until the engine can draw the preview.
+    FixedChoiceRow(stringResource(R.string.ui_source), stringResource(R.string.ui_isp))
+    Spacer(Modifier.height(SettingsDimensions.controlSpacing))
+    ChoiceRow(
+        label = stringResource(R.string.ui_dynamic_range),
+        value = camera.previewDynamicRange?.takeIf { it in state.rawPreviewChoices }?.displayName
+            ?: stringResource(R.string.ui_auto),
+        choices = listOf(null to stringResource(R.string.ui_auto)) + state.rawPreviewChoices.map { it to it.displayName },
+        onSelect = { onChange(camera.copy(previewDynamicRange = it)) }
+    )
+    Spacer(Modifier.height(SettingsDimensions.controlSpacing))
+    ChoiceRow(
+        label = stringResource(R.string.ui_frame_rate),
+        value = capabilities?.let { RawFrameRates.previewRange(camera.previewFrameRate, it) }?.let(::frameRateLabel).orEmpty(),
+        choices = frameRates.map { it to frameRateLabel(it) },
+        onSelect = { onChange(camera.copy(previewFrameRate = it)) }
+    )
+}
+
+@Composable
 private fun RawCameraSection(state: CameraUiState, onChange: (RawCameraSettings) -> Unit) {
     val camera = state.rawSettings.camera
-    val capabilities = state.cameraCapabilities
+    val capabilities = state.rawCamera?.capabilities
+    val formats = (state.rawModeSupport as? RawModeSupport.Available)?.cameras?.keys.orEmpty()
     val autofocusModes = capabilities?.camera2Modes?.modes?.get(Camera2Control.CONTROL_AF_MODE).orEmpty()
     val supportsStabilization = capabilities?.supportsOpticalStabilization == true
     SectionTitle(stringResource(R.string.ui_camera))
     ChoiceRow(
         label = stringResource(R.string.ui_raw_format),
-        value = camera.format.displayName,
-        choices = RawFormat.entries.map { it to it.displayName },
-        onSelect = { onChange(camera.copy(format = it)) },
-        isSelectable = { it.isBuilt }
+        value = state.rawCamera?.stream?.format?.displayName.orEmpty(),
+        choices = formats.map { it to it.displayName },
+        onSelect = { onChange(camera.copy(format = it)) }
     )
     Spacer(Modifier.height(SettingsDimensions.controlSpacing))
     HdrSettingsSwitchRow(
@@ -122,9 +146,9 @@ private fun RawCameraSection(state: CameraUiState, onChange: (RawCameraSettings)
         control = Camera2Control.CONTROL_AF_MODE,
         value = camera.autofocus,
         modes = autofocusModes,
-        enabled = !state.manualControlsState.isManualFocus,
+        enabled = !state.rawControls.isManualFocus,
         description = Camera2Control.CONTROL_AF_MODE.description
-            .takeIf { autofocusModes.isNotEmpty() && !state.manualControlsState.isManualFocus },
+            .takeIf { autofocusModes.isNotEmpty() && !state.rawControls.isManualFocus },
         onEnabledChange = { onChange(camera.copy(autofocus = camera.autofocus.copy(enabled = it))) },
         onModeChange = { onChange(camera.copy(autofocus = camera.autofocus.copy(mode = it))) }
     )

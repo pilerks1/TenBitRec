@@ -1,6 +1,6 @@
 # Engine in the Android App
 
-Status: current. The app contains the engine and can describe the phone's GPU and build every shader on it, for the RAW tab of the compatibility screen. Nothing else uses it yet: the camera screen and the CameraX video mode never load it. What comes next is in [plan/raw/design.md](plan/raw/design.md).
+Status: current. The app contains the engine and can describe the phone's GPU and build every shader on it, for the RAW tab of the compatibility screen. RAW mode uses the library's frame loop to receive photos, without Vulkan. Nothing develops them yet, and the CameraX video mode never loads the library. What comes next is in [plan/raw/design.md](plan/raw/design.md).
 
 This doc covers how Gradle builds the engine, how Kotlin reaches it, and how to debug it on the phone. The engine itself, and the rules for all native code, are in [engine.md](engine.md).
 
@@ -20,27 +20,45 @@ A normal app build builds the engine. Beyond the Android SDK it needs the NDK an
 
 | File in `cpp/android/` | Does |
 | --- | --- |
-| `jni_bridge.cpp` | Registers the native functions in `JNI_OnLoad`. Each call catches every C++ exception and returns a status |
+| `jni_bridge.cpp` | `JNI_OnLoad`, and the two calls below |
+| `frame_loop_bridge.*` | The frame loop's calls, and its callback into Kotlin |
+| `jni_result.*` | The status values, and the guards that keep C++ exceptions out of Java |
+| `raw_frame_loop.*` | Pairs each photo's image with its result and copies the pixels |
+| `raw_unpacker.*` | Turns a row of RAW10, RAW12 or RAW14 into 16-bit values |
+| `camera_image_reader.*` | Owners of the `AImageReader` and its images |
+| `frame_contract_reader.*` | Reads Kotlin's packed sensor profile and capture results, and logs them in debug builds |
 | `description_packer.*` | Writes results into Kotlin's direct buffer: a version, then every field in declared order. A failed call writes its message instead |
 | `engine_log.cpp` | Sends `logMessage` to the Android log, tag `TenBitRecEngine` |
 
-The two calls:
+The two GPU calls:
 
 - **`describeDevice`** (`core/vulkan/device_description.*`) reads what the driver reports. It creates no logical device, so it also works on a GPU that misses the engine's baseline, and names the first missing part. `selectDevice` uses the same check. Its instance asks for the loader's highest Vulkan version, where the engine's own stays at 1.1, so that newer properties can be read. A value needing a Vulkan version or extension the driver lacks is left empty.
 - **`testPipelines`** (`core/pipeline_test.*`) creates a device, builds every pipeline without a pipeline cache, and releases everything.
 
 **One Vulkan instance at a time.** volk's function pointers are global, and a second instance replaces them. Neither call may run while an `Engine` exists.
 
+## Frame loop
+
+One `RawFrameLoop` belongs to one RAW camera session. It has its own thread and no Vulkan.
+
+- **Reserve first.** A photo takes one of two buffers before its request is submitted (about 25 MB each at 12 MP, allocated with the first photo that needs it and freed with the session). They are plain memory until the engine's own pool replaces them.
+- **Pairing** is by sensor timestamp, because images and results arrive separately and in either order. The pixels are copied once, unpacked to 16 bits and without row padding, and the camera gets its image back at once.
+- **Exactly one report per photo:** ready, failed by the camera, timed out, session ended, or a damaged image. An image that belongs to no waiting photo is closed.
+- **Lifetime.** The loop ends after the camera has closed, which fails every photo still missing a half. Its buffers stay until Kotlin has returned each one, so a DNG can still be written then.
+- **Contract.** `FrameContractCodec` packs the sensor profile once per session and one result per photo. `frame_contract_reader.cpp` reads the same order. A changed layout raises the version on both sides. The black levels and shading gains are in quad order, as the engine expects.
+- **Lens shading.** The camera's map is always sent. `SENSOR_INFO_LENS_SHADING_APPLIED` is ignored, as in `DngCreator`: the S24 sets it, but the noise in its RAW shows no correction in the corners.
+
 ## Kotlin side
 
 In `camera/processing/`:
 
-- `NativeEngineLibrary` holds every `external fun` and loads the library. `proguard-rules.pro` keeps it, because native code finds it by name.
-- `RawProcessingEngine` is the only caller. It is process-wide, created by `TenBitRecApplication`, and runs every native call on its one thread. The first call loads the library. A native call that has started always finishes, even when its caller is cancelled. The GPU description is read once per process.
+- `NativeEngineLibrary` holds every `external fun` and the one method native code calls, `onPhotoFrame`, and loads the library. `proguard-rules.pro` keeps it, because native code finds it by name.
+- `RawFrameLoop` is Kotlin's side of the frame loop. It hands out each photo as a `RawFrame`, whose pixels are native memory until `close`. `RawProcessingEngine` creates it, and its calls run on that engine's thread.
+- `RawProcessingEngine` makes every other call. It is process-wide, created by `TenBitRecApplication`, and runs every native call on its one thread. The first call loads the library. A native call that has started always finishes, even when its caller is cancelled. The GPU description is read once per process.
 - `EngineStatus` has the native status values, plus two of its own: a phone whose main ABI isn't `arm64-v8a`, where loading isn't tried, and a failed load.
 - `GpuDescription` mirrors `device_description.h`, and `GpuDescriptionCodec` reads the buffer. A changed layout changes both sides and the version in the same change.
 
-**Failures.** A load or driver failure is reported as `ENGINE_UNAVAILABLE`, in the history only. A GPU or processor that can't run the engine is a result, not an error. A GPU driver that crashes takes the app down, which is why nothing calls the engine until the RAW tab opens.
+**Failures.** A load or driver failure is reported as `ENGINE_UNAVAILABLE`, in the history only. A GPU or processor that can't run the engine is a result, not an error. A GPU driver that crashes takes the app down, which is why nothing calls it until the RAW tab opens. The frame loop doesn't touch the driver.
 
 What the tab shows is in [app-structure.md](app-structure.md#compatibility-report).
 

@@ -56,7 +56,7 @@ internal fun rememberSliderPaneSizing(
                             val stacksBoost = boostRange != null
                             val panelScales = listOfNotNull(
                                 panelScale(panel, caps, zoomState),
-                                boostRange?.let(CameraSliderScales::postRawSensitivity)
+                                boostRange?.let { if (caps.raw != null) CameraSliderScales.digitalGain(it) else CameraSliderScales.postRawSensitivity(it) }
                             )
                             val liveLabels = panelScales.flatMap { it.layoutLabels }
                             val tickLabels = panelScales.flatMap { it.ruler.ticks + it.ruler.markers }

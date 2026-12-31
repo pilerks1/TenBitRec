@@ -1,6 +1,6 @@
 # RAW Mode: Photo Output
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. Only the DNG writer exists in code ([../../raw-mode.md](../../raw-mode.md#photos)); other existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
 How a developed photo becomes a file: the HEIC encoder and its container, the DNG, the EXIF block, and later formats beyond 10 bits. Storage, the encoder input tiers and licensing are shared with video and are in [encoding.md](encoding.md); the image's color, range and chroma are in [color-output.md](color-output.md).
 
@@ -33,9 +33,10 @@ Quality comes from the photo output part of `RawSettings`.
 
 ## DNG: platform `DngCreator`
 
-- Optional, per the DNG save setting. `DngCreator` is built from camera 0's `CameraCharacteristics` and the capture's `TotalCaptureResult`, and writes the RAW from the engine's pool buffer (`writeByteBuffer`). A photo made from several frames saves one DNG per frame.
-- It writes the DNG's own EXIF and orientation.
-- `DngCreator` has no setters for `BaselineExposure` and `NoiseProfile`, so `StillDngWriter` sets both tags in the finished file from the calibration ([calibration.md](calibration.md#where-the-results-are-used)) before publishing it. With no calibration, the tags stay as `DngCreator` wrote them.
+`StillDngWriter` exists. Still to come:
+
+- It becomes optional, per the DNG save setting, once there is a HEIC, and reads the engine's pool buffer. A photo made from several frames saves one DNG per frame.
+- `DngCreator` has no setters for `BaselineExposure` and `NoiseProfile`, so `StillDngWriter` sets both tags in the finished file from the calibration (`BaselineExposure` holds the digital gain today) ([calibration.md](calibration.md#where-the-results-are-used)) before publishing it. With no calibration, the tags stay as `DngCreator` wrote them.
 
 ## EXIF block (`StillExifBuilder`)
 
@@ -64,6 +65,5 @@ On the S24:
 2. The muxer writes the EXIF item from a `writeSampleData` call with flag `16`, and the `Exif\0\0` prefix it expects is confirmed with `exiftool -validate`.
 3. The encoder's input layout: row stride, pixel stride and slice height for NV12 and P010, from `getInputImage` and the input format, and the minimum size and width/height alignment it reports.
 4. Orientation displays correctly in Samsung Gallery, Google Photos, and on a PC.
-5. Which frame-contract fields `DngCreator` writes into the DNG (see [engine.md](engine.md)).
 
 Checks 1 and 3, and the presence of the EXIF item in check 2, are also measured by the compatibility report's output validation ([compatibility-encoders.md](compatibility-encoders.md#output-validation)).

@@ -24,8 +24,6 @@ internal fun CameraUiState.toPreset(id: String, name: String) = CameraPreset(
         encoding = encoding,
         bitrate = bitrate,
         isStabilizationEnabled = isStabilizationEnabled,
-        isForceDisplaySdrEnabled = isForceDisplaySdrEnabled,
-        isRespectDisplayCutoutsEnabled = isRespectDisplayCutoutsEnabled,
         isExtendManualRangesEnabled = isExtendManualRangesEnabled,
         isWaitToLockAeEnabled = isWaitToLockAeEnabled,
         isCompatibilityFilterEnabled = isCompatibilityFilterEnabled,
@@ -39,7 +37,8 @@ internal fun CameraUiState.toPreset(id: String, name: String) = CameraPreset(
         selectedResolution = selectedResolution,
         selectedAspectRatio = selectedAspectRatio,
         zoomRatio = zoomState.ratio,
-        controls = manualControlsState
+        controls = cameraXControls,
+        rawControls = rawControls
     )
 )
 
@@ -56,28 +55,27 @@ internal fun CameraUiState.withPreset(preset: CameraPreset): CameraUiState {
         encoding = settings.encoding,
         bitrate = settings.bitrate,
         isStabilizationEnabled = settings.isStabilizationEnabled,
-        isForceDisplaySdrEnabled = settings.isForceDisplaySdrEnabled,
-        isRespectDisplayCutoutsEnabled = settings.isRespectDisplayCutoutsEnabled,
         isExtendManualRangesEnabled = settings.isExtendManualRangesEnabled,
         isWaitToLockAeEnabled = settings.isWaitToLockAeEnabled,
         isCompatibilityFilterEnabled = settings.isCompatibilityFilterEnabled,
         gammaSettings = settings.gammaSettings,
         previewSettings = settings.previewSettings,
-        camera2Settings = settings.camera2Settings.reconcile(cameraCapabilities?.camera2Modes),
-        rawSettings = settings.rawSettings.reconcile(cameraCapabilities?.camera2Modes),
+        camera2Settings = settings.camera2Settings.reconcile(cameraXCapabilities?.camera2Modes),
+        rawSettings = settings.rawSettings.reconcile(cameraXCapabilities?.camera2Modes),
         zoomState = zoomState.copy(ratio = recording?.zoomRatio ?: zoomState.ratio),
         selectedFps = recording?.selectedFps ?: selectedFps,
         selectedResolution = recording?.selectedResolution ?: selectedResolution,
         selectedAspectRatio = recording?.selectedAspectRatio ?: selectedAspectRatio,
-        manualControlsState = recording?.controls ?: manualControlsState
+        cameraXControls = recording?.controls ?: cameraXControls,
+        rawControls = recording?.rawControls ?: rawControls
     )
 }
 
 /** The data-layer view of everything the bound camera session depends on. */
 internal fun CameraUiState.toCaptureConfiguration() = CaptureConfiguration(
     fps = selectedFps,
-    manualFpsRange = manualControlsState.fpsRange.takeIf { manualControlsState.isManualFps },
-    isManualFps = manualControlsState.isManualFps,
+    manualFpsRange = cameraXControls.fpsRange.takeIf { cameraXControls.isManualFps },
+    isManualFps = cameraXControls.isManualFps,
     resolution = selectedResolution,
     aspectRatio = selectedAspectRatio,
     encoding = encoding,
@@ -106,7 +104,7 @@ internal fun CameraUiState.withCaptureConfiguration(config: CaptureConfiguration
     isStabilizationEnabled = config.isStabilizationEnabled,
     previewSettings = config.previewSettings,
     isExtendManualRangesEnabled = config.isExtendManualRangesEnabled,
-    manualControlsState = manualControlsState.copy(
+    cameraXControls = cameraXControls.copy(
         isManualFps = config.isManualFps,
         fpsRange = config.manualFpsRange
     )

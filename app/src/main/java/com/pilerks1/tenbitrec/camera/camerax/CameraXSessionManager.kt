@@ -2,6 +2,7 @@ package com.pilerks1.tenbitrec.camera.camerax
 
 import android.content.Context
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import androidx.camera.camera2.interop.camera2Interop
@@ -24,11 +25,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
+import androidx.lifecycle.asFlow
 import com.pilerks1.tenbitrec.camera.camera2.CameraCapabilitiesReader
 import com.pilerks1.tenbitrec.camera.camera2.CameraCatalog
 import com.pilerks1.tenbitrec.camera.camera2.CameraFrameMetadata
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestSupersededException
+import com.pilerks1.tenbitrec.camera.camera2.awaitAvailable
+import com.pilerks1.tenbitrec.camera.camera2.zoomInventory
+import com.pilerks1.tenbitrec.camera.control.CameraControlCoordinator
+import com.pilerks1.tenbitrec.camera.control.CameraSessionManager
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraZoomState
 import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
@@ -51,8 +57,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -76,7 +84,7 @@ class CameraXSessionManager(
     private val telemetryCoordinator: TelemetryCoordinator,
     private val controls: CameraControlCoordinator,
     private val reporter: ErrorReporter
-) {
+) : CameraSessionManager {
 
     /** One LiveData registration; removing it is the only cleanup each observation needs. */
     private class Observation<T>(private val source: LiveData<T>, private val observer: Observer<T>) {
@@ -91,7 +99,10 @@ class CameraXSessionManager(
     private var cameraProvider: ProcessCameraProvider? = null
     private var activeCameraGeneration: Long? = null
     private var currentBind: BindRequest? = null
-    private val defaultBackCamera = DefaultBackCameraRepository(context)
+    private val catalog = CameraCatalog.get(context)
+    private var requestBackend: CameraXRequestBackend? = null
+    // Kept past invalidateAttachment so deactivate can watch this camera close.
+    private var boundCameraInfo: CameraInfo? = null
     private val _zoomState = MutableStateFlow(CameraZoomState())
     val zoomState = _zoomState.asStateFlow()
     private val _recordingOptions = MutableStateFlow(RecordingOptions())
@@ -146,19 +157,27 @@ class CameraXSessionManager(
      * Starts CameraX provider initialization and the default camera's metadata and preview-option
      * reads before the first bind needs them. The bind awaits the same provider and reuses
      * CameraCatalog's cache and the discovered preview options; it repeats any step that failed
-     * here and reports that failure itself.
+     * here and reports that failure itself. When the app starts in RAW mode, no bind follows, so
+     * [onOptions] receives what the CameraX settings need instead.
      */
-    fun warmUp() {
+    fun warmUp(onOptions: ((CameraCapabilities, PreviewOptions) -> Unit)?) {
         scope.launch {
             try {
                 val provider = cameraProvider ?: ProcessCameraProvider.awaitInstance(context).also { cameraProvider = it }
-                val cameraInfo = defaultBackCamera.cameraInfo(provider)
+                val cameraInfo = CameraXProvider.defaultBackCamera(provider)
                 val previewOptions = withContext(Dispatchers.Default) {
-                    CameraCatalog.get(context).camera(cameraInfo.cameraId)
-                    defaultBackCamera.zoomInventory(cameraInfo)
+                    catalog.camera(cameraInfo.cameraId)
+                    catalog.zoomInventory(cameraInfo.cameraId)
                     CameraXPreviewConfiguration.queryOptions(cameraInfo)
                 }
                 discoveredPreviewOptions.putIfAbsent(cameraInfo.cameraId, previewOptions)
+                if (onOptions == null || currentBind != null) return@launch
+                val capabilities = withContext(Dispatchers.Default) {
+                    readCapabilities(catalog.camera(cameraInfo.cameraId).metadata.getOrThrow(),
+                        LowLightBoostPolicy.isSupported(cameraInfo.isLowLightBoostSupported), extendManualRanges = false)
+                }
+                onOptions(capabilities, previewOptions)
+                discoverRecordingOptions(cameraInfo)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
             }
@@ -189,7 +208,7 @@ class CameraXSessionManager(
 
     private suspend fun bindUseCasesNow(cameraProvider: ProcessCameraProvider, request: BindRequest) {
         val cameraInfo = try {
-            defaultBackCamera.cameraInfo(cameraProvider)
+            CameraXProvider.defaultBackCamera(cameraProvider)
         } catch (error: Exception) {
             reporter.report(IssueCode.CAMERA_START, "resolveCamera", error)
             rejectBeforeTeardown(request)
@@ -206,8 +225,8 @@ class CameraXSessionManager(
                 PreparedCamera(
                     previewOptions = previewOptions,
                     stabilization = CameraXSessionFactory.stabilizationToBind(cameraInfo, config, previewOptions.stabilization),
-                    metadata = CameraCatalog.get(context).camera(cameraId).metadata.getOrThrow(),
-                    zoomInventory = defaultBackCamera.zoomInventory(cameraInfo)
+                    metadata = catalog.camera(cameraId).metadata.getOrThrow(),
+                    zoomInventory = catalog.zoomInventory(cameraId)
                 )
             }
             discoveredPreviewOptions[cameraId] = camera.previewOptions
@@ -250,6 +269,7 @@ class CameraXSessionManager(
                     .build()
             )
             bindingCompleted = true
+            boundCameraInfo = boundCamera.cameraInfo
             preview = newPreview
             videoCapture = newVideoCapture
             observeCameraErrors(boundCamera.cameraInfo)
@@ -259,14 +279,9 @@ class CameraXSessionManager(
             if (supportsLowLightBoost) observeLowLightBoostState(boundCamera.cameraInfo, cameraGeneration)
 
             // Extract characteristics and pass back to ViewModel
-            val caps = CameraCapabilitiesReader.extractCapabilities(
-                camera.metadata,
-                supportsLowLightBoost,
-                extendManualRanges = config.isExtendManualRangesEnabled
-            ).copy(
-                camera2Modes = CameraCapabilitiesReader.extractCamera2Modes(camera.metadata)
-            )
-            controls.attach(CameraXRequestBackend(cameraGeneration, boundCamera.cameraControl, controls::isCurrent))
+            val caps = readCapabilities(camera.metadata, supportsLowLightBoost, config.isExtendManualRangesEnabled)
+            requestBackend = CameraXRequestBackend(cameraGeneration, boundCamera.cameraControl, controls::isCurrent)
+                .also(controls::attach)
             observeZoom(boundCamera.cameraInfo, camera.zoomInventory)
             val savedZoom = config.zoomRatio.coerceIn(_zoomState.value.minRatio, _zoomState.value.maxRatio)
             confirmedZoomRatio = _zoomState.value.ratio
@@ -303,6 +318,10 @@ class CameraXSessionManager(
             request.onResult(BindOutcome.Failed)
         }
     }
+
+    private fun readCapabilities(metadata: CameraMetadata, supportsLowLightBoost: Boolean, extendManualRanges: Boolean) =
+        CameraCapabilitiesReader.extractCapabilities(metadata, supportsLowLightBoost, extendManualRanges = extendManualRanges)
+            .copy(camera2Modes = CameraCapabilitiesReader.extractCamera2Modes(metadata))
 
     private fun observeZoom(info: CameraInfo, inventory: ZoomInventory) {
         zoomObservation = Observation(info.zoomState) { state ->
@@ -345,7 +364,7 @@ class CameraXSessionManager(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    fun updateRotation(rotation: Int) {
+    override fun updateRotation(rotation: Int) {
         displayRotation = rotation
         preview?.targetRotation = rotation
         videoCapture?.targetRotation = rotation
@@ -359,7 +378,8 @@ class CameraXSessionManager(
         zoomObservation?.remove()
         zoomObservation = null
         _zoomState.value = _zoomState.value.copy(isReady = false)
-        controls.detach()
+        controls.detach(requestBackend)
+        requestBackend = null
         activeCameraGeneration?.let(telemetryCoordinator::endCameraGeneration)
         activeCameraGeneration = null
     }
@@ -382,6 +402,26 @@ class CameraXSessionManager(
         observedLifecycle = null
         bindJob?.cancel()
         currentBind = null
+    }
+
+    /**
+     * CameraX reports CLOSED when it stops using the camera, about a second before it lets go of it, so
+     * Android's own availability confirms the close.
+     */
+    override suspend fun deactivate(): Boolean {
+        clearBindOwner()
+        invalidateAttachment()
+        cameraProvider?.unbindAll()
+        preview = null
+        videoCapture = null
+        val info = boundCameraInfo ?: return true
+        val closed = withTimeoutOrNull(CameraSessionManager.CLOSE_TIMEOUT_MS) {
+            info.cameraState.asFlow().first { it.type == CameraState.Type.CLOSED }
+            context.getSystemService(CameraManager::class.java)
+                .awaitAvailable(info.cameraId, ContextCompat.getMainExecutor(context))
+        } != null
+        if (closed) boundCameraInfo = null
+        return closed
     }
 
     fun release() {

@@ -128,6 +128,12 @@ bool pack(const PipelineTest& test, std::span<std::byte> buffer) {
     return writer.fits();
 }
 
+bool pack(std::int64_t handle, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.put(handle);
+    return writer.fits();
+}
+
 bool packMessage(std::string_view message, std::span<std::byte> buffer) {
     Writer writer(buffer);
     writer.put(message);

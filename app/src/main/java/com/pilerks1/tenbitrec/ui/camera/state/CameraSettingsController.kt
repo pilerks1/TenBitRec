@@ -4,11 +4,12 @@ import androidx.core.net.toUri
 import com.pilerks1.tenbitrec.camera.model.Bitrate
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.GammaMode
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import com.pilerks1.tenbitrec.data.storage.AppPreferences
-import com.pilerks1.tenbitrec.data.storage.RecordingStorageManager
+import com.pilerks1.tenbitrec.data.storage.MediaStorageManager
 import com.pilerks1.tenbitrec.data.telemetry.StatsManager
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.update
 internal class CameraSettingsController(
     private val uiState: MutableStateFlow<CameraUiState>,
     private val preferencesManager: AppPreferences,
-    private val recordingStorage: RecordingStorageManager,
+    private val mediaStorage: MediaStorageManager,
     private val statsManager: StatsManager,
     private val cameraRuntime: CameraRuntime,
     private val reporter: ErrorReporter,
@@ -47,7 +48,7 @@ internal class CameraSettingsController(
                 updateSettings(requiresHardRebind = true) { it.copy(audioBitrate = event.bitrate) }
             }
             is CameraUiEvent.SetGammaSettings -> if (
-                event.settings.mode == GammaMode.AUTO || event.settings.mode in uiState.value.cameraCapabilities?.gammaModes.orEmpty()) {
+                event.settings.mode == GammaMode.AUTO || event.settings.mode in uiState.value.cameraXCapabilities?.gammaModes.orEmpty()) {
                 updateSettings(requiresHardRebind = false) { state ->
                     state.copy(gammaSettings = event.settings)
                 }
@@ -62,7 +63,7 @@ internal class CameraSettingsController(
                 correctStabilization()
             }
             is CameraUiEvent.SetCamera2OverrideEnabled -> {
-                if (event.control != Camera2Control.CONTROL_AF_MODE || !uiState.value.manualControlsState.isManualFocus) {
+                if (event.control != Camera2Control.CONTROL_AF_MODE || !uiState.value.cameraXControls.isManualFocus) {
                     updateCamera2Settings { settings ->
                         settings.withOverride(event.control, settings[event.control].copy(enabled = event.enabled))
                     }
@@ -70,10 +71,10 @@ internal class CameraSettingsController(
             }
             is CameraUiEvent.SetCamera2Mode -> {
                 val state = uiState.value
-                val modes = state.cameraCapabilities?.camera2Modes?.modes
+                val modes = state.cameraXCapabilities?.camera2Modes?.modes
                     ?.get(event.control).orEmpty()
                 if (state.camera2Settings[event.control].enabled && event.mode in modes &&
-                    (event.control != Camera2Control.CONTROL_AF_MODE || !state.manualControlsState.isManualFocus)
+                    (event.control != Camera2Control.CONTROL_AF_MODE || !state.cameraXControls.isManualFocus)
                 ) {
                     updateCamera2Settings { settings ->
                         settings.withOverride(event.control, settings[event.control].copy(mode = event.mode))
@@ -84,12 +85,15 @@ internal class CameraSettingsController(
             is CameraUiEvent.SetExtendManualRanges -> updateSettings(requiresHardRebind = true) {
                 it.copy(
                     isExtendManualRangesEnabled = event.enabled,
-                    manualControlsState = it.manualControlsState.resetManualSlidersToAuto()
+                    cameraXControls = it.cameraXControls.resetManualSlidersToAuto()
                 )
             }
 
-            // RAW mode has no camera session yet, so nothing is bound from these.
-            is CameraUiEvent.SetRawSettings -> updatePresentation { it.copy(rawSettings = event.settings) }
+            // Only the camera values reach the RAW session, as controls; what rebuilds the session follows when Settings closes.
+            is CameraUiEvent.SetRawSettings -> {
+                updatePresentation { it.copy(rawSettings = event.settings) }
+                if (uiState.value.captureMode == CaptureMode.RAW) applyCameraControls()
+            }
 
             is CameraUiEvent.SetWaitToLockAe -> updatePresentation {
                 it.copy(isWaitToLockAeEnabled = event.enabled)
@@ -102,15 +106,15 @@ internal class CameraSettingsController(
                 it.copy(previewSettings = it.previewSettings.copy(dynamicRange = event.dynamicRange))
             }
 
-            is CameraUiEvent.SetRespectDisplayCutouts ->
-                updatePresentation { it.copy(isRespectDisplayCutoutsEnabled = event.enabled) }
-
-            // Display headroom
-            is CameraUiEvent.SetForceDisplaySdr -> updatePresentation {
-                it.copy(isForceDisplaySdrEnabled = event.enabled)
+            // App-wide display preferences; not part of presets.
+            is CameraUiEvent.SetRespectDisplayCutouts -> {
+                preferencesManager.respectDisplayCutouts = event.enabled
+                uiState.update { it.copy(isRespectDisplayCutoutsEnabled = event.enabled) }
             }
-
-            // App-wide theme preference; not part of presets.
+            is CameraUiEvent.SetForceDisplaySdr -> {
+                preferencesManager.forceDisplaySdr = event.enabled
+                uiState.update { it.copy(isForceDisplaySdrEnabled = event.enabled) }
+            }
             is CameraUiEvent.SetUseDynamicColor -> {
                 preferencesManager.setUseDynamicColor(event.enabled)
                 uiState.update { it.copy(useDynamicColor = event.enabled) }
@@ -120,7 +124,7 @@ internal class CameraSettingsController(
             is CameraUiEvent.SetStorageUri -> {
                 try {
                     val uri = event.uri.toUri()
-                    recordingStorage.takePersistablePermission(uri)
+                    mediaStorage.takePersistablePermission(uri)
                 } catch (e: Exception) {
                     reporter.report(IssueCode.STORAGE_ACCESS, "selectRecordingFolder", e)
                     return
@@ -144,11 +148,11 @@ internal class CameraSettingsController(
      */
     private fun updateSettings(requiresHardRebind: Boolean = false, update: (CameraUiState) -> CameraUiState) {
         if (isRecordingBusy()) return
-        val wasBoostSelected = uiState.value.manualControlsState.isLowLightBoostEnabled
+        val wasBoostSelected = uiState.value.cameraXControls.isLowLightBoostEnabled
         uiState.update { update(it).normalizeLowLightBoost() }
         if (!cameraRuntime.usesCameraHardware) return
 
-        val boostWithdrawn = wasBoostSelected && !uiState.value.manualControlsState.isLowLightBoostEnabled
+        val boostWithdrawn = wasBoostSelected && !uiState.value.cameraXControls.isLowLightBoostEnabled
         if (boostWithdrawn && (requiresHardRebind || uiState.value.isSettingsSheetVisible)) applyCameraControls()
         when {
             requiresHardRebind -> binding.requestRebind()
@@ -164,7 +168,7 @@ internal class CameraSettingsController(
 
     private fun updateCamera2Settings(update: (Camera2Settings) -> Camera2Settings) {
         if (isRecordingBusy()) return
-        val capabilities = uiState.value.cameraCapabilities?.camera2Modes ?: return
+        val capabilities = uiState.value.cameraXCapabilities?.camera2Modes ?: return
         uiState.update { state ->
             state.copy(camera2Settings = update(state.camera2Settings).reconcile(capabilities))
         }

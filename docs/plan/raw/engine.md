@@ -1,12 +1,12 @@
 # RAW Mode: Engine
 
-Status: planned, not implemented. The engine core, the photo graph's first version and the desktop app exist and are described in [../../engine.md](../../engine.md); existing app code is described in [../../app-structure.md](../../app-structure.md). The rest of this doc doesn't exist in code yet.
+Status: planned, not implemented. The engine core, the photo graph's first version and the desktop app exist and are described in [../../engine.md](../../engine.md); existing app code is described in [../../app-structure.md](../../app-structure.md). The frame loop's first version, for single photos in the copy tier, is described in [../../engine-android.md](../../engine-android.md#frame-loop). The rest of this doc doesn't exist in code yet.
 
 What the engine gains to develop RAW frames for photos and video on the phone: the native frame loop that feeds it, input tiers, frame slots, output, the job queue, and later additions to the desktop harness. The passes it runs are in [passes.md](passes.md). The overall design is in [design.md](design.md); color science is in [color.md](color.md).
 
 ## Native layout
 
-The phone build and its `app/src/main/cpp/android/` folder exist ([../../engine-android.md](../../engine-android.md)). `android/` gains the native frame loop (AImageReader, pairing), RAW input tiers, encoder-buffer imports, and hand-off buffers as direct ByteBuffers.
+The phone build and its `app/src/main/cpp/android/` folder exist ([../../engine-android.md](../../engine-android.md)). `android/` has the native frame loop and gains recording in it, RAW input tiers, encoder-buffer imports, and hand-off buffers as direct ByteBuffers.
 
 `core/` gains pass backends and frame slots. `android/` and the root's `desktop/` stay thin platform layers around the engine. The engine contains no encoder, container, EXIF or DNG code (the DNG reader belongs to `desktop/`), and knows nothing about Camera2 objects: it receives packed descriptors and RAW pixels, and returns developed images. The frame loop in `android/` holds the Android objects (`AImage`, `AHardwareBuffer`) and hands `core/` pointers and descriptors.
 
@@ -17,6 +17,8 @@ The JNI boundary rules are in [native-code.md](native-code.md).
 The parts the photo baseline reads exist in `core/contract/`. The full contract, used the same way on the phone and on the desktop, is `SensorProfile` (per camera and sensor mode), `CaptureSet` (the frames that make one result), `FrameDescriptor` (per frame, including crop geometry and resampling), `DevelopRequest` (per photo or recording), how they cross JNI, and which fields survive a DNG. See [frame-contract.md](frame-contract.md).
 
 ## Capture input
+
+The first version of this, one photo at a time in plain memory, exists ([../../engine-android.md](../../engine-android.md#frame-loop)). The full design:
 
 The RAW readers are native: one `AImageReader` in `app/src/main/cpp/android/` per RAW stream, whose surface Kotlin adds to the session. The first version has one, at the format and size from `RawSettings`. Images never pass through Kotlin. (Logical-camera RAW later needs the Java `MultiResolutionImageReader`; see [camera-session.md](camera-session.md#later-other-lenses).)
 
@@ -62,6 +64,7 @@ At the cap for held images, a recording drops the newest frame. A new photo is r
 ### Copy tier (3)
 
 - For each paired frame, the frame loop copies the plane into a buffer from the engine's pool and closes the image at once. The camera's buffer is held only for the copy, so the buffer queue never stalls on processing.
+- Today the frame loop unpacks packed formats on the CPU, because only the DNG reads the pixels. Once the engine develops them, it reads the packed data itself.
 - The copy strips the camera's row padding, so the pool buffer is tightly packed (`width × 2` bytes per row for `RAW_SENSOR`, `width × 5 / 4` for `RAW10`, `width × 3 / 2` for `RAW12`, `width × 7 / 4` for `RAW14`). For `RAW_SENSOR`, Vulkan and `DngCreator.writeByteBuffer` (which expects packed 16-bit rows) read the same buffer; for the packed formats the DNG needs the 16-bit copy described above.
 - The pool buffers are host-visible Vulkan buffers. On a phone's unified memory, the GPU reads them directly, so this one copy is the only copy.
 - **CPU-cached memory for buffers the CPU reads.** Host-visible memory without `HOST_CACHED` is write-combined on mobile GPUs: CPU writes into it are fast, but CPU reads are many times slower than ordinary RAM, which would turn the encoder copy and the DNG write from milliseconds into 100 ms or more. The CPU reads both the RAW pool buffers (the DNG writer) and the Y'CbCr hand-off buffers (the encoder row copies), so both are allocated `HOST_VISIBLE | HOST_CACHED` (with VMA's random-host-access flag), preferring a type that is also `HOST_COHERENT`. Where the chosen type isn't coherent, the engine flushes the RAW buffer after the copy-in, before the GPU reads it, and invalidates the hand-off buffer after the fence, before Kotlin reads it (`vmaFlushAllocation` / `vmaInvalidateAllocation`, no-ops on coherent memory). The memory type chosen is listed in the compatibility report.

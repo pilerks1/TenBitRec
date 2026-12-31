@@ -46,6 +46,8 @@ internal fun CameraSettingsScreen(
                         .padding(top = HeadingDimensions.contentGap, bottom = SettingsDimensions.commonBottomPadding)
                 ) {
                     PresetSettingsSection(state, onEvent)
+                    SectionDivider()
+                    DisplaySettingsSection(state, onEvent)
                     SettingsNavigationButtons(onNavigateToCompatibility, onShowDiagnostics)
                 }
             }

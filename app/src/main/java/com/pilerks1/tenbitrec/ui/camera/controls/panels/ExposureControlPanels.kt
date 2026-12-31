@@ -37,12 +37,14 @@ internal fun IsoPanel(
     val sample by telemetry.collectAsStateWithLifecycle()
     val isoRange = caps?.isoRange ?: return
     val isoScale = remember(isoRange) { CameraSliderScales.iso(isoRange) }
+    // RAW mode's sliders show the camera's total gain as analog ISO and digital gain.
+    val rawIso = sample.sensorSensitivityIso?.let { caps.raw?.split(it, sample.postRawSensitivityBoost) }
     val sensorSlider: @Composable (Modifier) -> Unit = { modifier ->
         AutoManualSlider(
             scale = isoScale,
             binding = autoManualBinding(
                 isManual = state.isManualIso,
-                effectiveValue = if (state.isManualIso) state.isoValue else sample.sensorSensitivityIso,
+                effectiveValue = if (state.isManualIso) state.isoValue else rawIso?.analogIso ?: sample.sensorSensitivityIso,
                 onSet = onSetIso
             ),
             contentDescription = stringResource(R.string.ui_iso),
@@ -59,7 +61,9 @@ internal fun IsoPanel(
         return
     }
 
-    val postScale = remember(postRange) { CameraSliderScales.postRawSensitivity(postRange) }
+    val postScale = remember(postRange, caps.raw) {
+        if (caps.raw != null) CameraSliderScales.digitalGain(postRange) else CameraSliderScales.postRawSensitivity(postRange)
+    }
     val postSlider: @Composable (Modifier) -> Unit = { modifier ->
         AutoManualSlider(
             scale = postScale,
@@ -68,11 +72,13 @@ internal fun IsoPanel(
                 effectiveValue = if (state.isManualPostRawSensitivity) {
                     state.postRawSensitivityBoost
                 } else {
-                    sample.postRawSensitivityBoost ?: UNITY_POST_RAW_SENSITIVITY_BOOST
+                    rawIso?.digitalGain ?: sample.postRawSensitivityBoost ?: UNITY_POST_RAW_SENSITIVITY_BOOST
                 },
                 onSet = onSetPostRawSensitivity
             ),
-            contentDescription = stringResource(R.string.ui_post_raw_sensitivity_boost),
+            contentDescription = stringResource(
+                if (caps.raw != null) R.string.ui_digital_gain else R.string.ui_post_raw_sensitivity_boost
+            ),
             axis = axis,
             modifier = modifier,
             enabled = enabled,

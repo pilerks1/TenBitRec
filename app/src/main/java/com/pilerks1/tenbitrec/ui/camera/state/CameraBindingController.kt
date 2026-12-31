@@ -3,10 +3,18 @@ package com.pilerks1.tenbitrec.ui.camera.state
 import androidx.camera.core.SurfaceRequest
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.pilerks1.tenbitrec.camera.camera2.RawFrameRates
 import com.pilerks1.tenbitrec.camera.camerax.BindOutcome
-import com.pilerks1.tenbitrec.camera.camerax.CameraControlCoordinator
+import com.pilerks1.tenbitrec.camera.control.CameraControlCoordinator
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionManager
+import com.pilerks1.tenbitrec.camera.control.CameraSessionManager
+import com.pilerks1.tenbitrec.camera.direct.Camera2RawSessionManager
 import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
+import com.pilerks1.tenbitrec.camera.model.RawCaptureConfiguration
+import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
+import com.pilerks1.tenbitrec.data.diagnostics.IssueCause
+import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
 import com.pilerks1.tenbitrec.ui.camera.controls.availableControlPanels
 import kotlinx.coroutines.CoroutineScope
@@ -16,14 +24,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Schedules camera attachment and deferred settings changes within the screen scope. */
+/**
+ * Schedules camera attachment and deferred settings changes within the screen scope, and hands the camera
+ * over when the capture mode changes. Only the active mode's manager receives anything.
+ */
 internal class CameraBindingController(
     private val uiState: MutableStateFlow<CameraUiState>,
     private val scope: CoroutineScope,
     private val surfaceRequests: MutableStateFlow<SurfaceRequest?>,
     private val cameraManager: CameraXSessionManager,
+    private val rawManager: Camera2RawSessionManager,
     private val controlCoordinator: CameraControlCoordinator,
     private val cameraRuntime: CameraRuntime,
+    private val reporter: ErrorReporter,
     private val isRecordingBusy: () -> Boolean,
     private val cancelExposureTransition: () -> Unit,
     private val applyCameraControls: () -> Unit,
@@ -37,13 +50,99 @@ internal class CameraBindingController(
     // The newest bind request's configuration; null when the next request must bind regardless.
     private var requestedConfiguration: CaptureConfiguration? = null
 
+    /** The mode whose manager may use the camera; null while it changes hands. */
+    private var owner: CaptureMode? = CaptureMode.CAMERAX
+    /** The previous owner, until its camera is confirmed closed. */
+    private var closing: CameraSessionManager? = null
+    private var switchJob: Job? = null
+
     val isRebindPending: Boolean
-        get() = cameraRebindJob?.isActive == true || pendingHardRebind
+        get() = cameraRebindJob?.isActive == true || pendingHardRebind || owner == null
+
+    /** The first owner, before anything binds. */
+    fun startIn(mode: CaptureMode) {
+        owner = mode
+    }
+
+    /** The app may have started in RAW mode before knowing whether this phone can run it. */
+    fun onRawSupportRead() {
+        if (owner != CaptureMode.RAW) return
+        if (uiState.value.rawCamera != null) return activateRaw()
+        uiState.update { it.copy(captureMode = CaptureMode.CAMERAX) }
+        switchCamera()
+    }
+
+    /**
+     * Moves the camera to the current capture mode. Changes during a handover are picked up when it
+     * finishes, so the newest one wins. If the old camera doesn't close, nothing opens; changing the mode
+     * again retries.
+     */
+    fun switchCamera() {
+        if (!cameraRuntime.usesCameraHardware) return
+        cameraRebindJob?.cancel()
+        pendingHardRebind = false
+        pendingSoftRebind = false
+        cancelExposureTransition()
+        uiState.update { it.copy(isCameraReady = false, isExposureTransitioning = false) }
+        if (switchJob?.isActive == true) return
+        switchJob = scope.launch {
+            while (owner != uiState.value.captureMode) {
+                owner?.let {
+                    closing = managerOf(it)
+                    owner = null
+                }
+                if (closing?.deactivate() == false) {
+                    reporter.report(IssueCode.CAMERA_START, "switchCamera", cause = IssueCause.TIMED_OUT)
+                    return@launch
+                }
+                closing = null
+                surfaceRequests.value = null
+                owner = uiState.value.captureMode
+            }
+            when (owner) {
+                CaptureMode.RAW -> activateRaw()
+                else -> {
+                    requestedConfiguration = null
+                    scheduleCameraRebind(debounce = false)
+                }
+            }
+        }
+    }
+
+    private fun managerOf(mode: CaptureMode): CameraSessionManager = when (mode) {
+        CaptureMode.CAMERAX -> cameraManager
+        CaptureMode.RAW -> rawManager
+    }
+
+    /** At startup the activity, the presets and the RAW support arrive in any order; the last one activates. */
+    private fun activateRaw() {
+        val lifecycleOwner = cameraLifecycleOwner ?: return
+        if (!uiState.value.arePresetsInitialized || uiState.value.rawCamera == null) return
+        applyRawConfiguration()
+        rawManager.activate(lifecycleOwner.lifecycle, framingRange = {
+            uiState.value.let { state ->
+                state.rawCamera?.capabilities?.let { caps ->
+                    state.rawControls.fpsRange?.let { RawFrameRates.framingRange(it.upper, state.rawSettings.camera.previewFrameRate, caps) }
+                }
+            }
+        }, onReady = {
+            applyCameraControls()
+            onBindFinished()
+        })
+    }
+
+    /** A change reopens the RAW camera, so it waits until Settings closes. */
+    private fun applyRawConfiguration() {
+        val state = uiState.value
+        val camera = state.rawCamera ?: return
+        if (!state.isSettingsSheetVisible) rawManager.configure(
+            RawCaptureConfiguration(camera.stream.format, state.rawSettings.camera.previewDynamicRange))
+    }
 
     fun bindImmediately() {
         pendingHardRebind = false
         pendingSoftRebind = false
-        scheduleCameraRebind(debounce = false)
+        if (owner == CaptureMode.RAW) activateRaw() else scheduleCameraRebind(debounce = false)
     }
 
     fun deferSoftRebind() {
@@ -52,6 +151,7 @@ internal class CameraBindingController(
 
     fun onSettingsClosed() {
         uiState.update { it.copy(isSettingsSheetVisible = false) }
+        applyRawConfiguration()
         val hardRebind = pendingHardRebind
         val softRebind = pendingSoftRebind
         pendingHardRebind = false
@@ -65,7 +165,7 @@ internal class CameraBindingController(
 
     fun onRecordingFinalized() {
         // A rotation that arrived while capture rotation was frozen is applied now.
-        if (cameraRuntime.usesCameraHardware) cameraManager.updateRotation(lastDisplayRotation)
+        if (cameraRuntime.usesCameraHardware) updateManagerRotations()
         if (pendingHardRebind && !uiState.value.isSettingsSheetVisible) {
             pendingHardRebind = false
             scheduleCameraRebind(debounce = false)
@@ -78,7 +178,11 @@ internal class CameraBindingController(
      */
     fun requestRebind() {
         if (!cameraRuntime.usesCameraHardware) return
-        if (uiState.value.isSettingsSheetVisible) {
+        if (owner != CaptureMode.CAMERAX) {
+            // CameraX's settings bind with the next switch to it.
+            applyRawConfiguration()
+            applyCameraControls()
+        } else if (uiState.value.isSettingsSheetVisible) {
             pendingHardRebind = true
         } else if (sessionChanged()) {
             scheduleCameraRebind(debounce = true)
@@ -103,8 +207,10 @@ internal class CameraBindingController(
         if (rotation != lastDisplayRotation) controlCoordinator.cancelMetering()
         lastDisplayRotation = rotation
         if (!cameraRuntime.usesCameraHardware || uiState.value.isRecording) return
-        cameraManager.updateRotation(rotation)
+        updateManagerRotations()
     }
+
+    private fun updateManagerRotations() = CaptureMode.entries.forEach { managerOf(it).updateRotation(lastDisplayRotation) }
 
     /** Attaches the current lifecycle and binds without an arbitrary delay, or once Settings closes when it is open. */
     fun attachCamera(lifecycleOwner: LifecycleOwner) {
@@ -123,7 +229,10 @@ internal class CameraBindingController(
         cameraLifecycleOwner = lifecycleOwner
         // A new screen needs a fresh surface request even when the configuration is unchanged.
         requestedConfiguration = null
-        scheduleCameraRebind(debounce = !lifecycleChanged)
+        // RAW mode reopens by itself when its preview surface returns, unless the activity is new.
+        if (owner == CaptureMode.RAW) {
+            if (lifecycleChanged) activateRaw()
+        } else scheduleCameraRebind(debounce = !lifecycleChanged)
     }
 
     /**
@@ -134,7 +243,7 @@ internal class CameraBindingController(
      * preview; closing it binds.
      */
     private fun scheduleCameraRebind(debounce: Boolean) {
-        if (!cameraRuntime.usesCameraHardware || !uiState.value.arePresetsInitialized) return
+        if (!cameraRuntime.usesCameraHardware || !uiState.value.arePresetsInitialized || owner != CaptureMode.CAMERAX) return
         val lifecycleOwner = cameraLifecycleOwner ?: return
         if (uiState.value.isSettingsSheetVisible) {
             pendingHardRebind = true
@@ -172,19 +281,20 @@ internal class CameraBindingController(
     }
 
     private fun onBindResult(outcome: BindOutcome) {
+        if (owner != CaptureMode.CAMERAX) return
         when (outcome) {
             is BindOutcome.Bound -> {
                 val caps = outcome.capabilities
                 uiState.update {
                     it.copy(
-                        cameraCapabilities = caps,
+                        cameraXCapabilities = caps,
                         previewOptions = outcome.previewOptions,
                         previewSettings = outcome.previewSettings,
                         camera2Settings = it.camera2Settings.reconcile(caps.camera2Modes),
                         rawSettings = it.rawSettings.reconcile(caps.camera2Modes),
                         activePanel = it.activePanel?.takeIf { panel -> panel in availableControlPanels(caps) },
-                        manualControlsState = ManualControlsTransitions.normalize(
-                            it.manualControlsState, caps, it.selectedFps, outcome.previewSettings.frameRate
+                        cameraXControls = ManualControlsTransitions.normalize(
+                            it.cameraXControls, caps, it.selectedFps, outcome.previewSettings.frameRate
                         ),
                         isCameraReady = true
                     )

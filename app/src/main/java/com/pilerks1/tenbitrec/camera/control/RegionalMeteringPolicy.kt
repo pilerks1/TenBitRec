@@ -1,23 +1,23 @@
-package com.pilerks1.tenbitrec.camera.camerax
+package com.pilerks1.tenbitrec.camera.control
 
 import android.hardware.camera2.CaptureResult
-import androidx.camera.core.FocusMeteringAction
 import com.pilerks1.tenbitrec.camera.camera2.CameraFrameMetadata
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
+import com.pilerks1.tenbitrec.camera.model.MeteringFlags
 
 internal fun meteringFlags(controls: CameraControlValues, caps: CameraCapabilities?, afMode: Int?): Int {
     caps ?: return 0
     var flags = 0
-    // Without an override, retain CameraX's automatic regional AF when supported.
+    // Without an override, retain the pipeline's automatic regional AF when supported.
     val afModes = afMode?.let { listOf(it) } ?: caps.afModes
     if (!controls.isManualFocus && caps.maxAfRegions > 0 && afModes.any {
             it == CaptureResult.CONTROL_AF_MODE_CONTINUOUS_VIDEO ||
                 it == CaptureResult.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-        }) flags = flags or FocusMeteringAction.FLAG_AF
-    if (!controls.isManualWb && caps.maxAwbRegions > 0) flags = flags or FocusMeteringAction.FLAG_AWB
+        }) flags = flags or MeteringFlags.AF
+    if (!controls.isManualWb && caps.maxAwbRegions > 0) flags = flags or MeteringFlags.AWB
     if (!(controls.isManualIso && controls.isManualSs) && caps.maxAeRegions > 0) {
-        flags = flags or FocusMeteringAction.FLAG_AE
+        flags = flags or MeteringFlags.AE
     }
     return flags
 }
@@ -77,12 +77,12 @@ internal class TemporaryMeteringMonitor(private val flags: Int, private val afte
         const val SETTLE_TIMEOUT_NANOS = 1_000_000_000L
         const val NONE = -1L
         val COMPONENTS = listOf(
-            Component(FocusMeteringAction.FLAG_AE, CaptureResult.CONTROL_AE_STATE,
+            Component(MeteringFlags.AE, CaptureResult.CONTROL_AE_STATE,
                 setOf(CaptureResult.CONTROL_AE_STATE_CONVERGED, CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED),
                 CaptureResult.CONTROL_AE_STATE_SEARCHING),
-            Component(FocusMeteringAction.FLAG_AWB, CaptureResult.CONTROL_AWB_STATE,
+            Component(MeteringFlags.AWB, CaptureResult.CONTROL_AWB_STATE,
                 setOf(CaptureResult.CONTROL_AWB_STATE_CONVERGED), CaptureResult.CONTROL_AWB_STATE_SEARCHING),
-            Component(FocusMeteringAction.FLAG_AF, CaptureResult.CONTROL_AF_STATE,
+            Component(MeteringFlags.AF, CaptureResult.CONTROL_AF_STATE,
                 setOf(CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED), CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN)
         )
     }

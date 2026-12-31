@@ -10,6 +10,8 @@ import com.pilerks1.tenbitrec.camera.model.Camera2ModeCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.GammaMode
 import com.pilerks1.tenbitrec.camera.model.NANOS_PER_SECOND
+import com.pilerks1.tenbitrec.camera.model.RawControlLimits
+import kotlin.math.ceil
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata as ReportedCameraMetadata
 
 /** Projects reported Camera2 metadata into application control capabilities. */
@@ -140,4 +142,29 @@ object CameraCapabilitiesReader {
             zoomRatioRange = camera2Info[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]
         )
     }
+
+    /** RAW mode's controls: ISO ends at the analog limit, and digital gain takes post-RAW boost's place. */
+    fun extractRawCapabilities(metadata: ReportedCameraMetadata, stream: RawStreamCapabilities): CameraCapabilities {
+        val caps = extractCapabilities(metadata, supportsLowLightBoost = false)
+        val analogLimit = metadata[CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY]
+        val isoRange = caps.isoRange?.let { Range(it.lower, analogLimit?.coerceIn(it.lower, it.upper) ?: it.upper) }
+        // A slower rate than the slowest shutter would only add idle time to each frame.
+        val slowestFps = listOfNotNull(caps.ssRangeNanos?.upper, caps.maxFrameDurationNanos).filter { it > 0L }.minOrNull()
+            ?.let { ceil(NANOS_PER_SECOND.toDouble() / it).toInt() } ?: 1
+        return caps.copy(
+            isoRange = isoRange,
+            postRawSensitivityBoostRange = DIGITAL_GAIN_RANGE,
+            supportsPostRawSensitivityBoost = caps.supportsFullManualExposure,
+            fpsRanges = caps.fpsRanges.filter { it.upper <= stream.maxFps },
+            camera2Modes = extractCamera2Modes(metadata),
+            raw = RawControlLimits(
+                analogIsoLimit = isoRange?.upper ?: Int.MAX_VALUE,
+                minFps = slowestFps.coerceIn(1, stream.maxFps),
+                maxFps = stream.maxFps
+            )
+        )
+    }
+
+    /** 0.25x to 32x, applied by the engine, so it needs no camera support. */
+    private val DIGITAL_GAIN_RANGE = Range(25, 3200)
 }

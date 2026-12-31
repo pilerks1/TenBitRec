@@ -2,6 +2,7 @@ package com.pilerks1.tenbitrec.camera.camera2
 
 import android.hardware.camera2.CaptureRequest
 import android.os.Build
+import android.util.Range
 import androidx.annotation.RequiresApi
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
@@ -13,10 +14,14 @@ import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.NANOS_PER_SECOND
 import android.hardware.camera2.CameraMetadata as AndroidCameraMetadata
 
-/** Processing preferences supplied independently of screen state. */
-data class InteropSettings(
+/** The camera ISP's processing preferences, supplied independently of screen state. */
+data class IspRequestSettings(
     val gamma: GammaSettings? = null,
-    val camera2: Camera2Settings = Camera2Settings()
+    val camera2: Camera2Settings = Camera2Settings(),
+    /** Null leaves optical stabilization to the phone. */
+    val opticalStabilization: Boolean? = null,
+    /** RAW mode only: the preview's auto exposure range. */
+    val previewFrameRate: Range<Int>? = null
 )
 
 /** Existing control policies contribute to the generic request snapshot. */
@@ -24,7 +29,7 @@ object CameraRequestCompiler {
 
     fun compile(
         state: CameraControlValues,
-        settings: InteropSettings,
+        settings: IspRequestSettings,
         capabilities: CameraCapabilities?,
         aeLockOverride: Boolean? = null
     ): CameraRequestOverrides {
@@ -32,8 +37,13 @@ object CameraRequestCompiler {
         applyExposure(builder, state, capabilities)
         applyFocus(builder, state, settings, capabilities)
         applyWhiteBalance(builder, state, capabilities)
-        applyFps(builder, state, capabilities)
+        applyFps(builder, state, settings, capabilities)
         applyCamera2Modes(builder, settings.camera2)
+        settings.opticalStabilization?.let {
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (it) AndroidCameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                else AndroidCameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        }
         applyGamma(builder, settings.gamma, capabilities)
 
         if (capabilities?.supportsAeLock == true && aeLockOverride != null) {
@@ -70,8 +80,12 @@ object CameraRequestCompiler {
         when (ExposureMode.resolve(state, capabilities)) {
             ExposureMode.FULL_MANUAL -> if (state.ssValueNanos != null && state.isoValue != null) {
                 builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, state.ssValueNanos)
-                builder.set(CaptureRequest.SENSOR_SENSITIVITY, state.isoValue)
+                val raw = capabilities?.raw
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY,
+                    raw?.framingIso(state.isoValue, state.postRawSensitivityBoost) ?: state.isoValue)
+                // RAW mode's gain is the engine's, so it is never sent as boost.
                 if (
+                    raw == null &&
                     state.postRawSensitivityBoost != null &&
                     state.isManualPostRawSensitivity &&
                     capabilities?.supportsPostRawSensitivityBoost == true
@@ -94,7 +108,7 @@ object CameraRequestCompiler {
                 builder.set(CaptureRequest.SENSOR_SENSITIVITY, state.isoValue)
                 applyHybridAe(builder, usesShutterPriority = false)
             }
-            // CameraX owns automatic AE, including low-light boost. Omitting the Camera2
+            // The pipeline owns automatic AE, including low-light boost. Omitting the Camera2
             // override here also clears a previous manual/hybrid AE override.
             ExposureMode.AUTO -> Unit
         }
@@ -120,7 +134,7 @@ object CameraRequestCompiler {
     private fun applyFocus(
         builder: CameraRequestOverrides.Builder,
         state: CameraControlValues,
-        settings: InteropSettings,
+        settings: IspRequestSettings,
         capabilities: CameraCapabilities?
     ) {
         val mode = focusMode(state, settings, capabilities)
@@ -130,10 +144,10 @@ object CameraRequestCompiler {
         }
     }
 
-    /** Null releases AF mode selection to CameraX. Manual distance always takes priority. */
+    /** Null releases AF mode selection to the pipeline. Manual distance always takes priority. */
     internal fun focusMode(
         state: CameraControlValues,
-        settings: InteropSettings,
+        settings: IspRequestSettings,
         capabilities: CameraCapabilities?
     ): Int? = if (state.isManualFocus && state.focusDistanceDiopters != null &&
         capabilities?.hasManualFocusControl == true
@@ -165,9 +179,12 @@ object CameraRequestCompiler {
     private fun applyFps(
         builder: CameraRequestOverrides.Builder,
         state: CameraControlValues,
+        settings: IspRequestSettings,
         capabilities: CameraCapabilities?
     ) {
-        if (state.isManualFps && state.fpsRange != null) {
+        if (capabilities?.raw != null) {
+            applyRawFps(builder, state, settings, capabilities)
+        } else if (state.isManualFps && state.fpsRange != null) {
             val fullManual = ExposureMode.resolve(state, capabilities) == ExposureMode.FULL_MANUAL
             if (fullManual) {
                 val requestedDuration = NANOS_PER_SECOND / state.fpsRange.upper.coerceAtLeast(1)
@@ -184,6 +201,21 @@ object CameraRequestCompiler {
                     state.fpsRange
                 )
             }
+        }
+    }
+
+    private fun applyRawFps(
+        builder: CameraRequestOverrides.Builder,
+        state: CameraControlValues,
+        settings: IspRequestSettings,
+        capabilities: CameraCapabilities
+    ) {
+        val fps = RawFrameRates.nearest(state.fpsRange?.upper ?: RawFrameRates.DEFAULT_FPS, state, capabilities)
+        if (ExposureMode.resolve(state, capabilities) == ExposureMode.FULL_MANUAL) {
+            builder.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(NANOS_PER_SECOND / fps, state.ssValueNanos ?: 0L))
+        } else {
+            RawFrameRates.framingRange(fps, settings.previewFrameRate, capabilities)
+                ?.let { builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
         }
     }
 

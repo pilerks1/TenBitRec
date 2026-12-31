@@ -32,7 +32,9 @@ data class CameraCapabilities(
     val camera2Modes: Camera2ModeCapabilities? = null,
     val gammaModes: List<GammaMode> = emptyList(),
     val maxTonemapCurvePoints: Int? = null,
-    val zoomRatioRange: Range<Float>? = null
+    val zoomRatioRange: Range<Float>? = null,
+    /** Only in RAW mode's capabilities, where ISO and post-RAW boost mean analog ISO and digital gain. */
+    val raw: RawControlLimits? = null
 ) {
     val hasZoomControl: Boolean get() = zoomRatioRange?.let { it.lower < it.upper } == true
 }

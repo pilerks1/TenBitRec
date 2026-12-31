@@ -43,5 +43,5 @@ internal fun RawVideoOutputSections(output: RawVideoOutput) {
 
 /** A dropdown that shows its value but can't be opened yet. */
 @Composable
-private fun FixedChoiceRow(label: String, value: String) =
+internal fun FixedChoiceRow(label: String, value: String) =
     ChoiceRow(label, value, choices = emptyList<Pair<Unit, String>>(), onSelect = {}, enabled = false)

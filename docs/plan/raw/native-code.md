@@ -1,6 +1,6 @@
 # RAW Mode: Native Code
 
-Status: planned, not implemented. The app already builds, loads and calls the engine for its compatibility report; that is described in [../../engine-android.md](../../engine-android.md). Nothing in this doc exists in code yet.
+Status: planned, not implemented. The app already builds, loads and calls the engine for its compatibility report; that is described in [../../engine-android.md](../../engine-android.md). The frame loop's calls, its callback and its lent buffers follow these rules already; the rest doesn't exist in code yet.
 
 What RAW mode adds to the native code in the app: the rules for calls that carry frames, callbacks and handles, and one more sanitizer. The rules for all native code are in [../../engine.md](../../engine.md#build-rules), general style for every language is in `AGENTS.md`, and the engine's planned design is in [engine.md](engine.md). This doc names no tool versions: they are pinned in `gradle/libs.versions.toml` and updated there.
 
@@ -14,7 +14,7 @@ What RAW mode adds to the native code in the app: the rules for calls that carry
 
 ## HWASan
 
-A debug build type for memory bugs on the phone (arm64, Android 14+, no root), added with the RAW session, when native code starts holding camera memory. It reports the faulting line in Android Studio's Logcat. That build type may need `useLegacyPackaging = true` and a `wrap.sh`; follow the NDK's current HWASan instructions when setting it up.
+A debug build type for memory bugs on the phone (arm64, Android 14+, no root), worth adding now that native code holds camera memory; it isn't set up yet. It reports the faulting line in Android Studio's Logcat. That build type may need `useLegacyPackaging = true` and a `wrap.sh`; follow the NDK's current HWASan instructions when setting it up.
 
 ## Vulkan
 

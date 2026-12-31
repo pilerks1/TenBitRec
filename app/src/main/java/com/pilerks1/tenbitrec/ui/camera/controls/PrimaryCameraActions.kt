@@ -1,5 +1,6 @@
 package com.pilerks1.tenbitrec.ui.camera.controls
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.stringResource
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.CaptureMode
+import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
 import com.pilerks1.tenbitrec.ui.camera.layout.AxisSpec
 import com.pilerks1.tenbitrec.ui.camera.layout.AxisStack
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
@@ -120,20 +123,35 @@ private fun PrimaryActionButton(action: PrimaryAction, state: CameraUiState, onE
             icon = ImageVector.vectorResource(R.drawable.ic_circle),
             contentDescription = stringResource(R.string.ui_take_photo),
             sizeDp = action.sizeDp,
-            enabled = state.canRecord,
+            enabled = state.canTakePhoto,
             onClick = { onEvent(CameraUiEvent.TakePhoto) }
         )
-        PrimaryAction.CAPTURE_MODE -> CaptureModeAction(
-            isRaw = state.captureMode == CaptureMode.RAW,
-            sizeDp = action.sizeDp,
-            onClick = { onEvent(CameraUiEvent.ToggleCaptureMode) }
-        )
+        PrimaryAction.CAPTURE_MODE -> {
+            val context = LocalContext.current
+            val unavailable = (state.rawModeSupport as? RawModeSupport.Unavailable)?.let { stringResource(it.message) }
+            CaptureModeAction(
+                isRaw = state.captureMode == CaptureMode.RAW,
+                isAvailable = state.rawCamera != null,
+                sizeDp = action.sizeDp,
+                onClick = {
+                    if (unavailable != null) Toast.makeText(context, unavailable, Toast.LENGTH_SHORT).show()
+                    else onEvent(CameraUiEvent.ToggleCaptureMode)
+                }
+            )
+        }
     }
 }
 
-/** Named after the mode it switches to, in the control rail's text style. */
+private val RawModeSupport.Unavailable.message: Int
+    get() = when (this) {
+        RawModeSupport.Unavailable.NOT_ARM64 -> R.string.ui_raw_needs_arm64
+        RawModeSupport.Unavailable.NO_BACK_CAMERA -> R.string.ui_raw_needs_back_camera
+        RawModeSupport.Unavailable.NO_RAW_STREAM -> R.string.ui_raw_needs_raw_stream
+    }
+
+/** Named after the mode it switches to, in the control rail's text style. Grayed, it still says why. */
 @Composable
-private fun CaptureModeAction(isRaw: Boolean, sizeDp: Float, onClick: () -> Unit) {
+private fun CaptureModeAction(isRaw: Boolean, isAvailable: Boolean, sizeDp: Float, onClick: () -> Unit) {
     val description = stringResource(if (isRaw) R.string.ui_switch_to_camerax else R.string.ui_switch_to_raw)
     Box(
         contentAlignment = Alignment.Center,
@@ -148,7 +166,7 @@ private fun CaptureModeAction(isRaw: Boolean, sizeDp: Float, onClick: () -> Unit
     ) {
         Text(
             text = stringResource(if (isRaw) R.string.ui_cax else R.string.ui_raw),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (isAvailable) MaterialTheme.colorScheme.onSurface else ControlStage.UNAVAILABLE.contentColor,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             softWrap = false,

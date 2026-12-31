@@ -14,7 +14,7 @@ import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
 import com.pilerks1.tenbitrec.camera.camerax.CameraXPreviewConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionFactory
-import com.pilerks1.tenbitrec.camera.camerax.DefaultBackCameraRepository
+import com.pilerks1.tenbitrec.camera.camerax.CameraXProvider
 import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
@@ -55,7 +55,7 @@ class CompatibilityScanner(
     suspend fun scan(onProgress: (CompatibilityReport) -> Unit): CompatibilityReport =
         withContext(Dispatchers.Default) {
             val provider = ProcessCameraProvider.getInstance(context).await()
-            val info = DefaultBackCameraRepository(context).cameraInfo(provider)
+            val info = CameraXProvider.defaultBackCamera(provider)
             val cameraId = info.cameraId
             fun <T> query(source: String, block: () -> T): T? = try { block() } catch (error: Exception) {
                 if (error is CancellationException) throw error

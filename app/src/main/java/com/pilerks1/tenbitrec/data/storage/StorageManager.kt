@@ -13,7 +13,7 @@ class StorageManager(context: Context, reporter: () -> ErrorReporter) {
     /** Holds the latest opaque compatibility report under [COMPATIBILITY_REPORT_ID]. */
     val compatibilityReports = PrivateDocumentStore(File(appContext.filesDir, "compatibility"))
     val diagnostics = PrivateDocumentStore(File(appContext.noBackupFilesDir, "diagnostics"))
-    val recordings by lazy { RecordingStorageManager(appContext, reporter()) }
+    val media by lazy { MediaStorageManager(appContext, reporter()) }
 
     companion object {
         const val COMPATIBILITY_REPORT_ID = "latest"

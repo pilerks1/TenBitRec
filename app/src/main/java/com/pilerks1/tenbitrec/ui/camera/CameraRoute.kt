@@ -38,7 +38,8 @@ internal fun CameraRoute(
             onManualControlInteractionFinished = viewModel::finishManualControlInteraction,
             stats = viewModel.stats,
             recordingDurationNanos = viewModel.recordingDurationNanos,
-            sliderTelemetry = viewModel.sliderTelemetry
+            sliderTelemetry = viewModel.sliderTelemetry,
+            onRawPreviewSurface = viewModel::setRawPreviewSurface
         )
     }
 

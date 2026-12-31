@@ -1,6 +1,5 @@
 package com.pilerks1.tenbitrec.ui.camera.settings
 
-import android.os.Build
 import android.util.Range
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -13,8 +12,6 @@ import com.pilerks1.tenbitrec.camera.model.PreviewOptions
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
 import com.pilerks1.tenbitrec.camera.model.formatFpsRange
 import com.pilerks1.tenbitrec.ui.ChoiceRow
-import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
-import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 
 @Composable
@@ -25,8 +22,6 @@ fun PreviewSettingsSection(
     onDynamicRangeChange: (PreviewDynamicRange?) -> Unit
 ) {
     SectionTitle(stringResource(R.string.ui_preview))
-
-    fun frameRateLabel(range: Range<Int>): String = "${formatFpsRange(range.lower, range.upper)} FPS"
 
     ChoiceRow(
         label = stringResource(R.string.ui_frame_rate),
@@ -43,34 +38,4 @@ fun PreviewSettingsSection(
     )
 }
 
-/** Display choices that are the same in both modes. */
-@Composable
-internal fun DisplaySettingsRows(state: CameraUiState, onEvent: (CameraUiEvent) -> Unit) {
-    Spacer(Modifier.height(SettingsDimensions.sectionSpacing))
-    HdrSettingsSwitchRow(
-        label = stringResource(R.string.ui_respect_display_cutouts),
-        description = stringResource(R.string.ui_prevents_selfie_camera_from_blocking_preview_elements),
-        checked = state.isRespectDisplayCutoutsEnabled,
-        onCheckedChange = { onEvent(CameraUiEvent.SetRespectDisplayCutouts(it)) }
-    )
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-        Spacer(Modifier.height(SettingsDimensions.sectionSpacing))
-        HdrSettingsSwitchRow(
-            label = stringResource(R.string.ui_force_display_sdr),
-            description = stringResource(R.string.ui_limits_display_brightness),
-            checked = state.isForceDisplaySdrEnabled,
-            onCheckedChange = { onEvent(CameraUiEvent.SetForceDisplaySdr(it)) }
-        )
-    }
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Spacer(Modifier.height(SettingsDimensions.sectionSpacing))
-        HdrSettingsSwitchRow(
-            label = stringResource(R.string.ui_dynamic_color),
-            description = stringResource(R.string.ui_use_colors_from_your_wallpaper),
-            checked = state.useDynamicColor,
-            onCheckedChange = { onEvent(CameraUiEvent.SetUseDynamicColor(it)) }
-        )
-    }
-}
+internal fun frameRateLabel(range: Range<Int>): String = "${formatFpsRange(range.lower, range.upper)} FPS"

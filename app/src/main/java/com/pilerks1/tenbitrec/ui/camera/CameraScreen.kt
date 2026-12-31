@@ -22,6 +22,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.pilerks1.tenbitrec.R
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
+import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlPanelContent
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlTouchTargets
 import com.pilerks1.tenbitrec.ui.camera.controls.ManualResetButton
@@ -78,7 +80,7 @@ internal fun CameraScreen(
         val activePanel = uiState.activePanel
         CameraControlTouchTargets {
             CameraSlotsLayout(
-                aspectRatio = uiState.selectedAspectRatio,
+                aspectRatio = if (uiState.captureMode == CaptureMode.RAW) RecordingAspectRatio.FOUR_THREE else uiState.selectedAspectRatio,
                 showExpandedPanel = activePanel != null,
                 showManualReset = uiState.manualControlsState.hasManualSliderOverride,
                 showLowLightBoost = uiState.isLowLightBoostActive,
@@ -99,7 +101,10 @@ internal fun CameraScreen(
                     } else null
                     CameraPreview(
                         surfaceRequest = surfaceRequest,
+                        rawStream = uiState.rawCamera?.stream.takeIf { uiState.captureMode == CaptureMode.RAW },
+                        onRawSurface = actions.onRawPreviewSurface,
                         placeholderLabel = uiState.previewPlaceholderLabel,
+                        photoCount = uiState.photoCount,
                         recordingDurationNanos = actions.recordingDurationNanos,
                         isRecording = uiState.isRecording,
                         expandedPanelBounds = expandedBounds,

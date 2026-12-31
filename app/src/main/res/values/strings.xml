@@ -18,6 +18,7 @@
     <string name="issue_compatibility_scan">Could not complete the compatibility scan</string>
     <string name="issue_compatibility_cache">The saved compatibility report could not be read</string>
     <string name="issue_capability_query">Some camera capability information could not be read</string>
+    <string name="issue_raw_photo">The photo could not be saved</string>
     <string name="issue_engine_unavailable">The RAW engine could not be checked on this device</string>
     <string name="issue_telemetry">Some device statistics could not be updated</string>
     <string name="issue_crash">TenBitRec closed unexpectedly. Details are available in Errors and Diagnostics</string>
@@ -45,6 +46,7 @@
     <string name="cause_camera_temporary">The camera had a temporary problem and is trying to recover</string>
     <string name="cause_storage_full">There is not enough free storage</string>
     <string name="cause_file_size_limit">The recording reached the file size limit</string>
+    <string name="cause_camera_closed">The camera closed before the photo was taken</string>
     <string name="cause_camera_stopped">The camera stopped sending video during the recording</string>
     <string name="cause_invalid_output">The video file could not be opened or written in the selected location</string>
     <string name="cause_encoder_failed">The video or audio encoder failed</string>
@@ -140,6 +142,9 @@
     <string name="ui_delete_all_presets">Delete All Presets</string>
     <string name="ui_are_you_sure_you_want_to_delete_all_presets_this_cannot_be_undone">Are you sure you want to delete ALL presets? This cannot be undone</string>
     <string name="ui_preview">Preview</string>
+    <string name="ui_display">Display</string>
+    <string name="ui_source">Source</string>
+    <string name="ui_isp">ISP</string>
     <string name="ui_frame_rate">Frame Rate</string>
     <string name="ui_dynamic_range">Dynamic Range</string>
     <string name="ui_respect_display_cutouts">Respect Display Cutouts</string>
@@ -161,6 +166,10 @@
     <string name="ui_video">Video</string>
     <string name="ui_bitrate_mbps">Bitrate (Mbps)</string>
     <string name="ui_iso">ISO</string>
+    <string name="ui_digital_gain">Digital Gain</string>
+    <string name="ui_raw_needs_arm64">RAW mode needs a 64-bit Arm processor</string>
+    <string name="ui_raw_needs_back_camera">RAW mode needs a back camera</string>
+    <string name="ui_raw_needs_raw_stream">This camera does not provide RAW images</string>
     <string name="ui_post_raw_sensitivity_boost">Post-RAW Sensitivity Boost</string>
     <string name="ui_shutter_speed">Shutter Speed</string>
     <string name="ui_exposure_compensation">Exposure Compensation</string>

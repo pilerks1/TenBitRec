@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -15,6 +16,7 @@ namespace tenbitrec::engine {
 // kDescriptionVersion there and here. They return false when the buffer is too small.
 bool pack(const DeviceDescription& description, std::span<std::byte> buffer);
 bool pack(const PipelineTest& test, std::span<std::byte> buffer);
+bool pack(std::int64_t handle, std::span<std::byte> buffer);
 bool packMessage(std::string_view message, std::span<std::byte> buffer);
 
 } // namespace tenbitrec::engine

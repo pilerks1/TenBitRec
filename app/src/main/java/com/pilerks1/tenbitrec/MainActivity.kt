@@ -16,7 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.pilerks1.tenbitrec.camera.camerax.DefaultBackCameraRepository
+import com.pilerks1.tenbitrec.camera.camerax.CameraXProvider
 import com.pilerks1.tenbitrec.ui.AppContent
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntimeProvider
 import com.pilerks1.tenbitrec.ui.compatibility.CompatibilityViewModel
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val cameraRuntime = CameraRuntimeProvider.fromIntent(intent)
         // Begins CameraX startup before composition creates the camera ViewModel and its warm-up.
-        if (cameraRuntime.usesCameraHardware && isGranted(Manifest.permission.CAMERA)) DefaultBackCameraRepository.startProvider(this)
+        if (cameraRuntime.usesCameraHardware && isGranted(Manifest.permission.CAMERA)) CameraXProvider.start(this)
         setContent {
             val useDynamicColor by storageManager.preferences.useDynamicColor.collectAsStateWithLifecycle()
             AppTheme(dynamicColor = useDynamicColor) {

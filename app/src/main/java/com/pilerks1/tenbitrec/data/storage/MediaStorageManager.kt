@@ -14,11 +14,12 @@ import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.FileDescriptor
 import android.os.storage.StorageManager as AndroidStorageManager
 
-sealed interface RecordingDestination {
-    data object Default : RecordingDestination
-    data class DocumentTree(val uri: Uri) : RecordingDestination
+sealed interface MediaDestination {
+    data object Default : MediaDestination
+    data class DocumentTree(val uri: Uri) : MediaDestination
 
     fun toStorageUri(): String? = when (this) {
         Default -> null
@@ -26,18 +27,18 @@ sealed interface RecordingDestination {
     }
 
     companion object {
-        fun fromStorageUri(uri: String?): RecordingDestination =
+        fun fromStorageUri(uri: String?): MediaDestination =
             if (uri == null) Default else DocumentTree(uri.toUri())
     }
 }
 
-/** Where a recording is written: an open document descriptor, or a new MediaStore entry. */
-sealed interface RecordingTarget {
-    class Document(val descriptor: ParcelFileDescriptor) : RecordingTarget
-    class MediaStoreEntry(val collection: Uri, val values: ContentValues) : RecordingTarget
+/** Where a file is written: an open descriptor, or a new MediaStore entry that CameraX creates. */
+sealed interface MediaTarget {
+    class Document(val descriptor: ParcelFileDescriptor) : MediaTarget
+    class MediaStoreEntry(val collection: Uri, val values: ContentValues) : MediaTarget
 }
 
-class RecordingStorageManager(private val context: Context, private val reporter: ErrorReporter) {
+class MediaStorageManager(private val context: Context, private val reporter: ErrorReporter) {
     private val resolver = context.contentResolver
 
     fun takePersistablePermission(uri: Uri) {
@@ -70,44 +71,67 @@ class RecordingStorageManager(private val context: Context, private val reporter
         }
 
     /** Call from an IO dispatcher. Custom-folder setup falls back to primary MediaStore storage. */
-    fun createOutput(destination: RecordingDestination, fileName: String, mimeType: String): RecordingOutput {
-        if (destination is RecordingDestination.DocumentTree) {
-            var document: Uri? = null
-            var descriptor: ParcelFileDescriptor? = null
-            try {
-                val directory = DocumentsContract.buildDocumentUriUsingTree(
-                    destination.uri, DocumentsContract.getTreeDocumentId(destination.uri)
-                )
-                document = DocumentsContract.createDocument(resolver, directory, mimeType, fileName)
-                    ?: error("Document provider did not create the requested file")
-                descriptor = resolver.openFileDescriptor(document, "rw")
-                    ?: error("Document provider did not open the requested file")
-                return RecordingOutput(RecordingTarget.Document(descriptor), destination, document)
-            } catch (error: Exception) {
-                closeDescriptor(descriptor)
-                deleteDocument(document)
-                reporter.report(IssueCode.STORAGE_FALLBACK, "createOutput", error, mapOf("recovery" to "MediaStore", "destination" to "default"))
-            }
-        }
-
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/TenBitRec")
-        }
+    fun createOutput(destination: MediaDestination, fileName: String, mimeType: String): MediaOutput {
+        createDocument(destination, fileName, mimeType)?.let { return it }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        return RecordingOutput(RecordingTarget.MediaStoreEntry(collection, values), RecordingDestination.Default, null)
+        return MediaOutput(MediaTarget.MediaStoreEntry(collection, entryValues(fileName, mimeType)), MediaDestination.Default)
+    }
+
+    /**
+     * An open file for one photo, with the same fallback. In the default folder, galleries don't show it until
+     * it is complete. Call from an IO dispatcher.
+     */
+    fun createPhoto(destination: MediaDestination, fileName: String, mimeType: String): MediaOutput {
+        createDocument(destination, fileName, mimeType)?.let { return it }
+        val values = entryValues(fileName, mimeType).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
+        val entry = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: error("MediaStore did not create the requested file")
+        try {
+            val descriptor = resolver.openFileDescriptor(entry, "rw") ?: error("MediaStore did not open the requested file")
+            return MediaOutput(MediaTarget.Document(descriptor), MediaDestination.Default, pendingEntry = entry)
+        } catch (error: Exception) {
+            deleteEntry(entry)
+            throw error
+        }
+    }
+
+    /** Null for the default folder, and when the chosen one is unusable, which is reported. */
+    private fun createDocument(destination: MediaDestination, fileName: String, mimeType: String): MediaOutput? {
+        if (destination !is MediaDestination.DocumentTree) return null
+        var document: Uri? = null
+        var descriptor: ParcelFileDescriptor? = null
+        try {
+            val directory = DocumentsContract.buildDocumentUriUsingTree(
+                destination.uri, DocumentsContract.getTreeDocumentId(destination.uri)
+            )
+            document = DocumentsContract.createDocument(resolver, directory, mimeType, fileName)
+                ?: error("Document provider did not create the requested file")
+            descriptor = resolver.openFileDescriptor(document, "rw")
+                ?: error("Document provider did not open the requested file")
+            return MediaOutput(MediaTarget.Document(descriptor), destination, document)
+        } catch (error: Exception) {
+            closeDescriptor(descriptor)
+            deleteDocument(document)
+            reporter.report(IssueCode.STORAGE_FALLBACK, "createOutput", error, mapOf("recovery" to "MediaStore", "destination" to "default"))
+            return null
+        }
+    }
+
+    private fun entryValues(fileName: String, mimeType: String) = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/TenBitRec")
     }
 
     /** Call from an IO dispatcher. An unavailable measurement is never another drive's space. */
-    fun availableBytes(destination: RecordingDestination): Long? = try {
+    fun availableBytes(destination: MediaDestination): Long? = try {
         when (destination) {
-            RecordingDestination.Default -> {
+            MediaDestination.Default -> {
                 val directory = context.getSystemService(AndroidStorageManager::class.java)
                     .primaryStorageVolume.directory
                 directory?.let { StatFs(it.absolutePath).availableBytes }
             }
-            is RecordingDestination.DocumentTree -> documentTreeAvailableBytes(destination.uri)
+            is MediaDestination.DocumentTree -> documentTreeAvailableBytes(destination.uri)
         }
     } catch (error: Exception) {
         reporter.report(IssueCode.TELEMETRY, "availableBytes", error, notify = false)
@@ -128,27 +152,33 @@ class RecordingStorageManager(private val context: Context, private val reporter
         return volume?.directory?.let { StatFs(it.absolutePath).availableBytes }
     }
 
-    /** Retained by CameraXRecordingManager until CameraX finalizes; all cleanup is idempotent. */
-    inner class RecordingOutput internal constructor(
-        val target: RecordingTarget,
-        val destination: RecordingDestination,
-        private val document: Uri?
+    /** Retained by its writer until the file is finished; all cleanup is idempotent. */
+    inner class MediaOutput internal constructor(
+        val target: MediaTarget,
+        val destination: MediaDestination,
+        private val document: Uri? = null,
+        private val pendingEntry: Uri? = null
     ) {
-        private val descriptor = (target as? RecordingTarget.Document)?.descriptor
+        private val descriptor = (target as? MediaTarget.Document)?.descriptor
         private var finished = false
+
+        /** A photo's file. A recording's may not exist until CameraX creates it. */
+        val fileDescriptor: FileDescriptor get() = checkNotNull(descriptor).fileDescriptor
 
         fun abort() {
             if (finished) return
             finished = true
             closeDescriptor(descriptor)
             deleteDocument(document)
+            pendingEntry?.let(::deleteEntry)
         }
 
         /** Call from an IO dispatcher. Failed recordings retain their files, matching the existing behavior. */
         fun complete() {
             if (finished) return
-            finished = true
             closeDescriptor(descriptor)
+            pendingEntry?.let(::publishEntry)
+            finished = true
         }
     }
 
@@ -166,6 +196,19 @@ class RecordingStorageManager(private val context: Context, private val reporter
             check(DocumentsContract.deleteDocument(resolver, uri)) { "Provider refused document deletion" }
         } catch (error: Exception) {
             reporter.report(IssueCode.STORAGE_CLEANUP, "deleteUnusedDocument", error, notify = false)
+        }
+    }
+
+    private fun publishEntry(entry: Uri) {
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        check(resolver.update(entry, values, null, null) == 1) { "MediaStore did not publish the file" }
+    }
+
+    private fun deleteEntry(entry: Uri) {
+        try {
+            check(resolver.delete(entry, null, null) == 1) { "MediaStore did not delete the file" }
+        } catch (error: Exception) {
+            reporter.report(IssueCode.STORAGE_CLEANUP, "deleteUnusedEntry", error, notify = false)
         }
     }
 

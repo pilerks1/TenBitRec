@@ -1,5 +1,8 @@
 package com.pilerks1.tenbitrec.camera.processing
 
+import android.util.Size
+import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
+import com.pilerks1.tenbitrec.camera.model.RawFormat
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -27,6 +30,18 @@ class RawProcessingEngine {
     /** Builds every shader pipeline without a cache and releases them again. */
     suspend fun testPipelines(): EngineResult<PipelineTest> = withContext(dispatcher) {
         call(NativeEngineLibrary::testPipelines, GpuDescriptionCodec::decodePipelineTest)
+    }
+
+    /** The native reader and frame loop for one RAW session. The caller must close it. */
+    suspend fun createFrameLoop(metadata: CameraMetadata, format: RawFormat, size: Size): EngineResult<RawFrameLoop> = withContext(dispatcher) {
+        val profile = FrameContractCodec.encodeProfile(metadata)
+        val handle = call({ output ->
+            NativeEngineLibrary.createFrameLoop(profile, profile.position(), format.bits, size.width, size.height, output)
+        }, GpuDescriptionCodec::decodeHandle)
+        when (handle) {
+            is EngineResult.Success -> EngineResult.Success(RawFrameLoop(handle.value, metadata, size, dispatcher))
+            is EngineResult.Failure -> handle
+        }
     }
 
     private fun <T> call(native: (ByteBuffer) -> Int, decode: (ByteBuffer) -> T): EngineResult<T> {

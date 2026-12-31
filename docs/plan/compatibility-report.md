@@ -60,10 +60,10 @@ The report only formats results. Each decision it shows is computed by the code 
 | Responsibility | Code | Also used by |
 | --- | --- | --- |
 | Reading camera characteristics | `CameraCatalog` and `CameraMetadata` (exist). `CameraMetadata` gains the result, session and full key lists | Everything that reads capabilities |
-| RAW formats, sizes, frame durations | `camera/camera2/RawStreamCapabilities.kt` (new) | `Camera2RawSessionManager`, `RawSettings`, gate |
+| RAW formats, sizes, frame durations | `camera/camera2/RawStreamCapabilities.kt` (exists, for the default stream) | `Camera2RawSessionManager`, `RawSettings`, gate |
 | Encoder capabilities | `camera/encoding/RawEncoderCapabilities.kt` (new) | `StillHeifEncoder`, `RawVideoEncoder`, `RawSettings`, gate |
 | GPU description | `RawProcessingEngine.describeDevice()` (exists) | Gate |
-| RAW-mode gate | `camera/processing/RawModeSupport.kt` (new), combining the three above | `CameraViewModel` |
+| RAW-mode gate | `camera/processing/RawModeSupport.kt` (exists, for the camera), combining the three above | `CameraViewModel` |
 | Input and encoder tier choice | `camera/processing/ProcessingTierSelector.kt` (new) | `RawProcessingEngine`, both encoders |
 | Report tables | `data/compatibility/`: `DeviceReportCollector`, `RawReportCollector`, `EncoderReportCollector` (new), beside `Camera2ReportCollector` and `EngineReportCollector` | |
 | Tests | `data/compatibility/`: `CompatibilityTests.kt` (order, cancellation, saved results), `OutputValidationTest.kt`, `EncoderTierTest.kt`, `RawImportTest.kt`, all through the real encoder and engine code | |

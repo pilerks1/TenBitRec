@@ -1,5 +1,10 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
+import android.util.Range
+import android.view.Surface
+import com.pilerks1.tenbitrec.camera.camera2.RawCamera
+import com.pilerks1.tenbitrec.camera.camera2.RawFrameRates
+import com.pilerks1.tenbitrec.camera.encoding.RawOutputCoordinator
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
@@ -10,6 +15,7 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostObservation
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
+import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
 import com.pilerks1.tenbitrec.camera.model.RawCaptureType
@@ -19,10 +25,12 @@ import com.pilerks1.tenbitrec.camera.model.RecordingOptions
 import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
 import com.pilerks1.tenbitrec.camera.model.Resolution
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
+import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
 import com.pilerks1.tenbitrec.data.telemetry.CameraSample
 import com.pilerks1.tenbitrec.data.telemetry.StatsSnapshot
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlPanel
+import com.pilerks1.tenbitrec.ui.camera.controls.availableControlPanels
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -35,7 +43,9 @@ data class CameraActions(
     val onManualControlInteractionFinished: () -> Unit,
     val stats: StateFlow<StatsSnapshot>,
     val recordingDurationNanos: StateFlow<Long>,
-    val sliderTelemetry: StateFlow<CameraSample>
+    val sliderTelemetry: StateFlow<CameraSample>,
+    /** RAW mode's preview surface, or null just before it is destroyed. */
+    val onRawPreviewSurface: (Surface?) -> Unit
 )
 
 /**
@@ -63,8 +73,15 @@ data class CameraUiState(
     val captureMode: CaptureMode = CaptureMode.CAMERAX,
     /** False hides RAW mode's button and settings pages. */
     val isRawModeOffered: Boolean = false,
-    /** False grays record and photo in RAW mode; only the UI testbed sets it until the RAW session exists. */
-    val isRawCaptureAvailable: Boolean = false,
+    /** False grays record in RAW mode; only the UI testbed sets it until RAW recording exists. */
+    val isRawRecordingAvailable: Boolean = false,
+    val photosInProgress: Int = 0,
+    /** Photos taken since the screen opened; each one flashes the preview. */
+    val photoCount: Int = 0,
+    /** Confirmed by the opened camera; empty until RAW mode has opened it once. */
+    val rawPreviewRanges: List<PreviewDynamicRange> = emptyList(),
+    /** Null until the camera's metadata has been read. */
+    val rawModeSupport: RawModeSupport? = null,
     val rawSettings: RawSettings = RawSettings(),
 
     // Settings / Configuration
@@ -80,8 +97,10 @@ data class CameraUiState(
 
     // Manual Controls
     val activePanel: CameraControlPanel? = null,
-    val manualControlsState: ManualControlsState = ManualControlsState(),
-    val cameraCapabilities: CameraCapabilities? = null,
+    val cameraXControls: ManualControlsState = ManualControlsState(),
+    val rawControls: ManualControlsState = DEFAULT_RAW_CONTROLS,
+    /** Null until CameraX first binds. */
+    val cameraXCapabilities: CameraCapabilities? = null,
     val zoomState: CameraZoomState = CameraZoomState(),
     val meteringState: RegionalMeteringState = RegionalMeteringState(),
 
@@ -95,6 +114,8 @@ data class CameraUiState(
     // Preview
     val previewSettings: PreviewSettings = PreviewSettings(),
     val previewOptions: PreviewOptions = PreviewOptions(),
+
+    // Display, app-wide
     val isRespectDisplayCutoutsEnabled: Boolean = false,
     val isForceDisplaySdrEnabled: Boolean = false,
     val useDynamicColor: Boolean = false,
@@ -120,9 +141,30 @@ data class CameraUiState(
     val rawSettingsType: RawCaptureType = RawCaptureType.PHOTO,
     val isExposureTransitioning: Boolean = false
 ) {
+    val rawCamera: RawCamera?
+        get() = (rawModeSupport as? RawModeSupport.Available)?.camera(rawSettings.camera.format)
+
+    /** What the camera lists, until opening it has shown which ones work beside the RAW stream. */
+    val rawPreviewChoices: List<PreviewDynamicRange>
+        get() = rawPreviewRanges.ifEmpty { rawCamera?.previewRanges.orEmpty() }
+
+    /** The active mode's controls and capabilities. The other mode's are never read or changed. */
+    val manualControlsState: ManualControlsState
+        get() = if (captureMode == CaptureMode.RAW) rawControls else cameraXControls
+
+    val cameraCapabilities: CameraCapabilities?
+        get() = if (captureMode == CaptureMode.RAW) rawCamera?.capabilities else cameraXCapabilities
+
+    fun withManualControls(controls: ManualControlsState): CameraUiState =
+        if (captureMode == CaptureMode.RAW) copy(rawControls = controls) else copy(cameraXControls = controls)
+
     val canRecord: Boolean
         get() = isCameraReady && arePresetsInitialized && !isPresetBusy &&
-            (captureMode == CaptureMode.CAMERAX || isRawCaptureAvailable)
+            (captureMode == CaptureMode.CAMERAX || isRawRecordingAvailable)
+
+    val canTakePhoto: Boolean
+        get() = captureMode == CaptureMode.RAW && isCameraReady && arePresetsInitialized && !isPresetBusy &&
+            !isExposureTransitioning && photosInProgress < RawOutputCoordinator.MAX_PHOTOS
 
     val isLowLightBoostEligible: Boolean
         get() = cameraCapabilities?.supportsLowLightBoost == true &&
@@ -136,14 +178,19 @@ data class CameraUiState(
 }
 
 internal fun CameraUiState.normalizeLowLightBoost(): CameraUiState {
-    val caps = cameraCapabilities ?: return this
-    return copy(manualControlsState = LowLightBoostPolicy.normalize(
-        manualControlsState, caps.supportsLowLightBoost, selectedFps, previewSettings.frameRate
+    val caps = cameraXCapabilities ?: return this
+    return copy(cameraXControls = LowLightBoostPolicy.normalize(
+        cameraXControls, caps.supportsLowLightBoost, selectedFps, previewSettings.frameRate
     ))
 }
 
 /** Manual controls use the shared domain control model; panel selection lives in [CameraUiState]. */
 typealias ManualControlsState = CameraControlValues
+
+/** RAW mode always has its own frame rate, so FPS is never automatic there. */
+private val DEFAULT_RAW_CONTROLS = CameraControlValues(
+    isManualFps = true, fpsRange = Range(RawFrameRates.DEFAULT_FPS, RawFrameRates.DEFAULT_FPS)
+)
 
 /**
  * Explicit reset-all action; preview metering preserves manual overrides.
@@ -169,10 +216,19 @@ internal fun ManualControlsState.resetManualSlidersToAuto(): ManualControlsState
     )
 }
 
-internal fun CameraUiState.withNextCaptureMode(): CameraUiState = when {
-    captureMode == CaptureMode.RAW -> copy(captureMode = CaptureMode.CAMERAX)
-    isRawModeOffered -> copy(captureMode = CaptureMode.RAW)
-    else -> this
+/** Stays on the CameraX video mode when this phone can't run RAW mode. */
+internal fun CameraUiState.withNextCaptureMode(): CameraUiState {
+    val next = when {
+        captureMode == CaptureMode.RAW -> CaptureMode.CAMERAX
+        isRawModeOffered && rawCamera != null -> CaptureMode.RAW
+        else -> return this
+    }
+    return withCaptureMode(next)
+}
+
+internal fun CameraUiState.withCaptureMode(mode: CaptureMode): CameraUiState {
+    val next = copy(captureMode = mode)
+    return next.copy(activePanel = activePanel?.takeIf { it in availableControlPanels(next.cameraCapabilities) })
 }
 
 /** Opens on the active mode's tab; settings that are still open, as after the compatibility screen, keep theirs. */

@@ -2,7 +2,7 @@
 
 Status: current.
 
-TenBitRec is one Android module. Kotlin sources start at `app/src/main/java/com/pilerks1/tenbitrec/` (abbreviated below) with three package roots: `ui`, `camera`, and `data`. CameraX owns preview and recording, and a Camera2 layer, independent of CameraX, describes the hardware and compiles manual-control requests that CameraX submits through Camera2 interop. A RAW mode, where the app owns Camera2 directly and captures both photos and video through a C++/Vulkan engine, is planned (see [plan/raw/design.md](plan/raw/design.md)). The engine itself exists in `app/src/main/cpp/engine/`, and a desktop app in `desktop/` develops photos with it ([engine.md](engine.md)). The Android app contains it but only checks the GPU with it so far ([engine-android.md](engine-android.md)).
+TenBitRec is one Android module. Kotlin sources start at `app/src/main/java/com/pilerks1/tenbitrec/` (abbreviated below) with three package roots: `ui`, `camera`, and `data`. CameraX owns preview and recording, and a Camera2 layer, independent of CameraX, describes the hardware and compiles manual-control requests that CameraX submits through Camera2 interop. A RAW mode, where the app owns Camera2 directly, has its session and controls ([raw-mode.md](raw-mode.md)); capturing photos and video through a C++/Vulkan engine is planned ([plan/raw/design.md](plan/raw/design.md)). The engine itself exists in `app/src/main/cpp/engine/`, and a desktop app in `desktop/` develops photos with it ([engine.md](engine.md)). The Android app contains it but only checks the GPU with it so far ([engine-android.md](engine-android.md)).
 
 This file holds the rules that apply whichever pipeline owns the camera.
 
@@ -16,6 +16,7 @@ Current:
 | --- | --- |
 | [app-structure.md](app-structure.md) | Source map, conventions, runtime flow, build variants, settings and compatibility policy, what the compatibility report shows today, device acceptance (this file) |
 | [camera-control.md](camera-control.md) | Camera control shared by every pipeline (layer boundary, sources of truth, request compilation and submission, exposure handoffs, results and telemetry), then the CameraX video pipeline (session flow, request backend, settings policy, device checks) |
+| [raw-mode.md](raw-mode.md) | RAW mode: availability, who owns the camera, the Camera2 session, photos, its controls, buttons and settings |
 | [engine.md](engine.md) | The C++/Vulkan engine, its Slang shaders and the desktop app: layout, building, adding shaders, what each pass does, native build rules, supported DNGs |
 | [engine-android.md](engine-android.md) | The engine in the Android app: the Gradle build, the JNI bridge, the Kotlin wrapper, debugging on the phone |
 | [manual/manual.html](manual/manual.html) | The user manual for people using the app, not agents. Exempt from the doc rules in `AGENTS.md`; `manual/build.ps1` makes its PDF |
@@ -24,15 +25,15 @@ Planned:
 
 | Doc | Covers |
 | --- | --- |
-| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages, renames, the request-backend interface and what RAW mode reuses |
+| [plan/existing-code.md](plan/existing-code.md) | Changes to today's code: new packages and renames |
 | [plan/app-ae-wb.md](plan/app-ae-wb.md) | The app's own auto exposure and white balance for both modes: statistics, measuring in each mode, the shared Kotlin decisions, applying, availability |
 | [plan/compatibility-report.md](plan/compatibility-report.md) | The report's plan: kinds of entries, when they run, where the code goes, device, display, shared camera and CameraX entries, manual checks, order of work |
 | [plan/compatibility-camera-probe.md](plan/compatibility-camera-probe.md) | The report's later checks that open the camera: RAW capture, zero-copy input on live buffers, sustained RAW stream, throughput, CameraX resolution and bitrate |
 | [plan/raw/design.md](plan/raw/design.md) | RAW mode (Camera2 full ownership, photo and video): high-level design, decisions, settings, timelines, device support, milestones |
 | [plan/raw/kotlin-integration.md](plan/raw/kotlin-integration.md) | RAW mode: Kotlin packages, frame loop ownership, the engine wrapper, background completion, aspect and resolution controls, `RawCaptureController` |
-| [plan/raw/camera-session.md](plan/raw/camera-session.md) | RAW mode: camera ownership and mode switching, the Camera2 session, the RAW stream, camera 0, resolution, zoom, rotation |
-| [plan/raw/capture.md](plan/raw/capture.md) | RAW mode: the one request handler, frame rate ownership, ISO and digital gain, tap to meter, photo and recording capture |
-| [plan/raw/preview.md](plan/raw/preview.md) | RAW mode: the live preview (ISP first, GPU later) |
+| [plan/raw/camera-session.md](plan/raw/camera-session.md) | RAW mode: the RAW stream, camera 0, resolution, zoom, rotation, device checks |
+| [plan/raw/capture.md](plan/raw/capture.md) | RAW mode: photo and recording requests, frame rate while recording, the engine's digital gain, photo and recording capture |
+| [plan/raw/preview.md](plan/raw/preview.md) | RAW mode: the live preview's dynamic ranges, and the later GPU preview |
 | [plan/raw/engine.md](plan/raw/engine.md) | RAW mode: what the engine gains for the phone: frame loop, input tiers, output, job queue; desktop harness additions |
 | [plan/raw/passes.md](plan/raw/passes.md) | RAW mode: the shader architecture: pass interface, stages, photo and video kernels, adding shaders |
 | [plan/raw/frame-contract.md](plan/raw/frame-contract.md) | RAW mode: the engine's input contract, capture sets, crop geometry, output sizes and resampling, JNI packing |
@@ -75,16 +76,19 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Settings screen, its common block, CameraX and RAW tabs, and their sections | `ui/camera/settings/` |
 | Compatibility screen/ViewModel; diagnostics host, history, and error dialog | `ui/compatibility/`, `ui/diagnostics/` |
 | Shared capability, capture, recording, control, zoom, metering, gamma, low-light, Camera2-mode, and RAW settings models; bitrate validation; measurement formatting | `camera/model/` |
-| Camera2 catalog, capabilities, request compiler/overrides, frame metadata, tonemaps, fixed FPS | `camera/camera2/` |
-| CameraX session, control coordination, request backend, use-case configuration, metering, recording | `camera/camerax/` |
-| Native engine access: library loading, the engine wrapper, the GPU description | `camera/processing/` |
-| Private documents, recording destinations/output, preferences | `data/storage/` |
+| Camera2 catalog, capabilities, RAW streams and frame rates, zoom inventory, request compiler/overrides, frame metadata, tonemaps, fixed FPS | `camera/camera2/` |
+| Control coordination, exposure handoffs, metering policy, request-backend and session-manager interfaces | `camera/control/` |
+| CameraX provider, session, request backend, use-case configuration, recording | `camera/camerax/` |
+| RAW mode's Camera2 session, preview and photo requests, request backend | `camera/direct/` |
+| Native engine access: library loading, the engine wrapper, the frame loop and its contract, the GPU description; whether RAW mode can run | `camera/processing/` |
+| RAW photos from the press to the saved file: their process-wide owner, the DNG writer | `camera/encoding/` |
+| Private documents, recording and photo destinations/output, preferences | `data/storage/` |
 | Preset schema and persistence | `data/presets/` |
 | Telemetry sampling, aggregation, thermal, models | `data/telemetry/` |
 | Compatibility scanning, persisted reports, settings filter lookups, and suggestions for rejected settings | `data/compatibility/` |
 | Issue records, causes, formatting, persistence, crash handling | `data/diagnostics/` |
 | RAW engine and shaders (folders in [engine.md](engine.md#layout)) | `app/src/main/cpp/engine/` |
-| JNI bridge and Android logging for the engine | `app/src/main/cpp/android/` |
+| JNI bridge, RAW frame loop and Android logging for the engine | `app/src/main/cpp/android/` |
 | Desktop app (never in the Android app) | `desktop/` (repository root) |
 
 ### Grouping conventions
@@ -107,23 +111,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
    - `CameraPresetController` handles presets, using `PresetStateMapping`. When the camera screen stops or leaves composition, it stores the live settings in preset form (`PresetManager.saveLastUsed`; recording controls only when Save Recording Options is on) in the preloaded preferences file. The next launch restores them before the first bind, or Default when they are missing or unreadable. The UI testbed never stores them.
 5. `CameraScreen` renders state and sends `CameraUiEvent`s back. It does not call camera or data APIs directly.
 
-The CameraX session flow is in [camera-control.md](camera-control.md#session-flow).
-
-## RAW mode UI
-
-RAW mode's buttons and settings exist; its camera session, capture and connection to the engine don't ([plan/raw/design.md](plan/raw/design.md)).
-
-- **Offered** by `CameraRuntime.offersRawMode`: debug builds and the UI testbed. Release builds show no RAW button and no RAW settings.
-- **Mode.** `CameraUiState.captureMode` starts as CameraX on every launch and isn't saved. In RAW mode the CameraX preview keeps running, the rails and sliders still control it with the same values, and record and photo are disabled (`isRawCaptureAvailable`, which only the testbed sets).
-- **Buttons** (`PrimaryCameraActions.kt`), left to right in portrait and bottom to top in landscape, always centered as a group: Settings, Record, RAW; in RAW mode Settings, Record, Photo, CAX; while recording Pause and Stop.
-- **Settings** shows each setting once, at the level it applies to, and opens on the active mode's tab. Changing tabs never changes the mode.
-  - Above the CameraX and RAW tabs: the preset and the buttons to the compatibility and diagnostics screens. This block scrolls away before the page does, and the tabs stay (`CollapsingHeaderLayout`).
-  - In RAW, first what photo and video share: preview and camera. Then the Photo and Video buttons, which pin under the tabs once scrolled past, and below them that type's algorithms, color, output and storage location. Swiping there switches between the two, and from Photo on to CameraX.
-  - Filter Incompatible Settings is only on the CameraX tab. A grayed RAW row shows no description.
-- **`RawSettings`** (`camera/model/RawSettings.kt`) holds one set of camera values (RAW format, optical stabilization, autofocus, Wait to Lock AE), because photos and video share one session, and a separate `RawPipeline` for each: algorithms, color space, tone mapping and curve. `RawStep` lists the steps in pipeline order with their `RawAlgorithm` choices. A required step has no switch; turning any other off will skip it. `isBuilt` and `BUILT_RAW_CURVES` say what the engine has a shader for; the rest is grayed. The photo and video outputs are fixed and grayed until their encoders exist.
-- Nothing reads these values yet. They are saved in presets under `raw`, except what can't be changed. A saved algorithm or curve that isn't built takes the default.
-- White balance has no row, because the WB and TINT controls own it. Display options are the CameraX tab's own values.
-- **Storage.** CameraX video, RAW photos and RAW video each have their own folder, kept in `AppPreferences` and starting at the default one, so photos can stay on the phone while video goes to an external drive. Save Storage Location puts all three in the preset. A preset without RAW folders leaves the current ones.
+The CameraX session flow is in [camera-control.md](camera-control.md#session-flow), and RAW mode's in [raw-mode.md](raw-mode.md).
 
 ## Build variants and UI testbed
 

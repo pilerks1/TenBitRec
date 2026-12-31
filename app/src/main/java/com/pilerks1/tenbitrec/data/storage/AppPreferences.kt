@@ -2,6 +2,7 @@ package com.pilerks1.tenbitrec.data.storage
 
 import android.content.Context
 import androidx.core.content.edit
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,20 @@ class AppPreferences(context: Context) {
     var lastUsedSettings: String?
         get() = prefs.getString("last_used_settings", null)
         set(value) = prefs.edit { putString("last_used_settings", value) }
+
+    /** The mode the app was left in; it starts there again. */
+    var captureMode: CaptureMode
+        get() = if (prefs.getString("capture_mode", null) == "raw") CaptureMode.RAW else CaptureMode.CAMERAX
+        set(value) = prefs.edit { putString("capture_mode", if (value == CaptureMode.RAW) "raw" else "camerax") }
+
+    /** App-wide display choices; never stored in presets. */
+    var respectDisplayCutouts: Boolean
+        get() = prefs.getBoolean("respect_display_cutouts", false)
+        set(value) = prefs.edit { putBoolean("respect_display_cutouts", value) }
+
+    var forceDisplaySdr: Boolean
+        get() = prefs.getBoolean("force_display_sdr", false)
+        set(value) = prefs.edit { putBoolean("force_display_sdr", value) }
 
     /** App-wide theme choice, observed by the activity; never stored in presets. */
     val useDynamicColor: StateFlow<Boolean> = dynamicColor.asStateFlow()

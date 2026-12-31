@@ -1,12 +1,12 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
 import android.util.Range
-import androidx.camera.core.MeteringPoint
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.MeteringAnchor
 import com.pilerks1.tenbitrec.camera.model.MeteringMode
+import com.pilerks1.tenbitrec.camera.model.MeteringTarget
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import com.pilerks1.tenbitrec.camera.model.RawSettings
@@ -83,12 +83,12 @@ sealed interface CameraUiEvent {
     data class SetStorageUri(val uri: String, val rawType: RawCaptureType? = null) : SettingsEvent, BlockedWhileRecording
 
     data class StartMetering(
-        val point: MeteringPoint,
+        val target: MeteringTarget,
         val anchor: MeteringAnchor,
         val mode: MeteringMode,
         val generation: Long
     ) : CameraUiEvent
-    data class RemapMetering(val point: MeteringPoint, val generation: Long, val requestId: Long) : CameraUiEvent
+    data class RemapMetering(val target: MeteringTarget, val generation: Long, val requestId: Long) : CameraUiEvent
     data class CancelMetering(val generation: Long) : CameraUiEvent
     data object OpenSettings : BlockedWhileRecording
     data object CloseSettings : CameraUiEvent

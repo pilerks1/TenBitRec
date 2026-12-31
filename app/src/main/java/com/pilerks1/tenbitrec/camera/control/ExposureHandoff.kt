@@ -1,4 +1,4 @@
-package com.pilerks1.tenbitrec.camera.camerax
+package com.pilerks1.tenbitrec.camera.control
 
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest

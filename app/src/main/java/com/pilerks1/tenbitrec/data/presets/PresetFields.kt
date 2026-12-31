@@ -1,7 +1,10 @@
 package com.pilerks1.tenbitrec.data.presets
 
+import android.util.Range
 import com.pilerks1.tenbitrec.camera.model.StorageIdentified
 import com.pilerks1.tenbitrec.camera.model.fromStorageId
+import com.pilerks1.tenbitrec.data.storage.nullable
+import com.pilerks1.tenbitrec.data.storage.putNullable
 import org.json.JSONObject
 
 /** One JSON object of a preset document; failed reads take defaults and record their dotted names. */
@@ -28,3 +31,11 @@ internal class PresetFields(private val json: JSONObject, private val path: Stri
 
 internal inline fun <reified T> JSONObject.storageId(key: String): T where T : Enum<T>, T : StorageIdentified =
     requireNotNull(fromStorageId<T>(getString(key)))
+
+internal fun JSONObject.putRange(key: String, range: Range<Int>?) =
+    putNullable(key, range?.let { JSONObject().put("lower", it.lower).put("upper", it.upper) })
+
+/** A positive range, or null. */
+internal fun JSONObject.range(key: String): Range<Int>? =
+    nullable(key, JSONObject::getJSONObject)?.let { Range(it.getInt("lower"), it.getInt("upper")) }
+        ?.also { require(it.lower > 0) }

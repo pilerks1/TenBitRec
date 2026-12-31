@@ -36,8 +36,6 @@ data class PresetSettings(
     val encoding: VideoEncoding,
     val bitrate: String,
     val isStabilizationEnabled: Boolean,
-    val isForceDisplaySdrEnabled: Boolean,
-    val isRespectDisplayCutoutsEnabled: Boolean,
     val isExtendManualRangesEnabled: Boolean,
     val isWaitToLockAeEnabled: Boolean,
     val isCompatibilityFilterEnabled: Boolean,
@@ -52,7 +50,8 @@ data class PresetRecordingControls(
     val selectedResolution: Resolution,
     val selectedAspectRatio: RecordingAspectRatio,
     val zoomRatio: Float,
-    val controls: CameraControlValues
+    val controls: CameraControlValues,
+    val rawControls: CameraControlValues
 )
 
 /** The authoritative preset-name rule; returns a user-facing error, or null when valid. */

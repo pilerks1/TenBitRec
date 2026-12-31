@@ -15,9 +15,9 @@ import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
 import com.pilerks1.tenbitrec.camera.model.NANOS_PER_SECOND
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
-import com.pilerks1.tenbitrec.data.storage.RecordingDestination
-import com.pilerks1.tenbitrec.data.storage.RecordingStorageManager
-import com.pilerks1.tenbitrec.data.storage.RecordingTarget
+import com.pilerks1.tenbitrec.data.storage.MediaDestination
+import com.pilerks1.tenbitrec.data.storage.MediaStorageManager
+import com.pilerks1.tenbitrec.data.storage.MediaTarget
 import com.pilerks1.tenbitrec.data.telemetry.StatsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,12 +45,12 @@ import java.util.Locale
 class CameraXRecordingManager(
     private val context: Context,
     private val statsManager: StatsManager,
-    private val storage: RecordingStorageManager,
+    private val storage: MediaStorageManager,
     private val reporter: ErrorReporter
 ) {
     private data class ActiveRecording(
         val id: Long,
-        val output: RecordingStorageManager.RecordingOutput,
+        val output: MediaStorageManager.MediaOutput,
         var recording: Recording? = null,
         var stopRequested: Boolean = false,
         var lastBytes: Long = 0L,
@@ -74,9 +74,9 @@ class CameraXRecordingManager(
      */
     suspend fun startRecording(
         videoCapture: VideoCapture<Recorder>,
-        destination: RecordingDestination,
+        destination: MediaDestination,
         config: CaptureConfiguration,
-        onOutputReady: suspend (RecordingDestination) -> Unit
+        onOutputReady: suspend (MediaDestination) -> Unit
     ): Boolean {
         if (closing || starting || activeRecording != null) {
             reporter.report(IssueCode.RECORDING_BUSY, "startRecording")
@@ -92,7 +92,7 @@ class CameraXRecordingManager(
             .format(LocalDateTime.now()) + ".$extension"
 
         // createOutput already falls back to MediaStore when the custom folder is unusable.
-        var pendingOutput: RecordingStorageManager.RecordingOutput? = null
+        var pendingOutput: MediaStorageManager.MediaOutput? = null
         var operation = "createRecordingOutput"
         return try {
             // Retain ownership even if cancellation discards the IO dispatcher's return value.
@@ -131,12 +131,12 @@ class CameraXRecordingManager(
 
     private fun prepareRecording(
         videoCapture: VideoCapture<Recorder>,
-        target: RecordingTarget
+        target: MediaTarget
     ): PendingRecording = when (target) {
-        is RecordingTarget.Document -> videoCapture.output.prepareRecording(
+        is MediaTarget.Document -> videoCapture.output.prepareRecording(
             context, FileDescriptorOutputOptions.Builder(target.descriptor).build()
         )
-        is RecordingTarget.MediaStoreEntry -> videoCapture.output.prepareRecording(
+        is MediaTarget.MediaStoreEntry -> videoCapture.output.prepareRecording(
             context,
             MediaStoreOutputOptions.Builder(context.contentResolver, target.collection)
                 .setContentValues(target.values).build()

@@ -76,14 +76,6 @@ internal object PresetCodec {
 
     // --- Field reading ---
 
-    private fun JSONObject.putRange(key: String, range: Range<Int>?) =
-        putNullable(key, range?.let { JSONObject().put("lower", it.lower).put("upper", it.upper) })
-
-    /** A positive range, or null. */
-    private fun JSONObject.range(key: String): Range<Int>? =
-        nullable(key, JSONObject::getJSONObject)?.let { Range(it.getInt("lower"), it.getInt("upper")) }
-            ?.also { require(it.lower > 0) }
-
     /** A manual toggle and its value: the value must pass [valid] when present and exist when manual. */
     private fun <T : Any> JSONObject.manual(
         toggle: String,
@@ -107,8 +99,6 @@ internal object PresetCodec {
         put("encoding", value.encoding.storageId)
         put("bitrate", value.bitrate)
         put("isStabilizationEnabled", value.isStabilizationEnabled)
-        put("isForceDisplaySdrEnabled", value.isForceDisplaySdrEnabled)
-        put("isRespectDisplayCutoutsEnabled", value.isRespectDisplayCutoutsEnabled)
         put("isExtendManualRangesEnabled", value.isExtendManualRangesEnabled)
         put("isWaitToLockAeEnabled", value.isWaitToLockAeEnabled)
         put("isCompatibilityFilterEnabled", value.isCompatibilityFilterEnabled)
@@ -146,9 +136,6 @@ internal object PresetCodec {
         encoding = fields.field("encoding", defaults.encoding) { storageId<VideoEncoding>(it) },
         bitrate = fields.field("bitrate", defaults.bitrate) { getString(it).also { value -> require(Bitrate.isValid(value)) } },
         isStabilizationEnabled = fields.field("isStabilizationEnabled", defaults.isStabilizationEnabled, JSONObject::getBoolean),
-        isForceDisplaySdrEnabled = fields.field("isForceDisplaySdrEnabled", defaults.isForceDisplaySdrEnabled, JSONObject::getBoolean),
-        isRespectDisplayCutoutsEnabled = fields.field("isRespectDisplayCutoutsEnabled",
-            defaults.isRespectDisplayCutoutsEnabled, JSONObject::getBoolean),
         isExtendManualRangesEnabled = fields.field("isExtendManualRangesEnabled",
             defaults.isExtendManualRangesEnabled, JSONObject::getBoolean),
         isWaitToLockAeEnabled = fields.field("isWaitToLockAeEnabled", defaults.isWaitToLockAeEnabled, JSONObject::getBoolean),
@@ -197,11 +184,15 @@ internal object PresetCodec {
     // --- Recording controls ---
 
     private fun encodeRecording(value: PresetRecordingControls) = JSONObject().apply {
-        val controls = value.controls
         put("selectedFps", value.selectedFps)
         put("selectedResolution", value.selectedResolution.storageId)
         put("selectedAspectRatio", value.selectedAspectRatio.storageId)
         put("zoomRatio", value.zoomRatio.toDouble())
+        putControls(value.controls)
+        put("raw", JSONObject().apply { putControls(value.rawControls) })
+    }
+
+    private fun JSONObject.putControls(controls: CameraControlValues) {
         put("isManualIso", controls.isManualIso)
         putNullable("isoValue", controls.isoValue)
         put("isManualPostRawSensitivity", controls.isManualPostRawSensitivity)
@@ -220,8 +211,20 @@ internal object PresetCodec {
         putRange("fpsRange", controls.fpsRange)
     }
 
-    private fun decodeRecording(fields: PresetFields, defaults: PresetRecordingControls): PresetRecordingControls {
-        val controls = defaults.controls
+    private fun decodeRecording(fields: PresetFields, defaults: PresetRecordingControls) = PresetRecordingControls(
+        selectedFps = fields.field("selectedFps", defaults.selectedFps) { getInt(it).also { value -> require(value > 0) } },
+        selectedResolution = fields.field("selectedResolution", defaults.selectedResolution) { storageId<Resolution>(it) },
+        selectedAspectRatio = fields.field("selectedAspectRatio", defaults.selectedAspectRatio) {
+            storageId<RecordingAspectRatio>(it)
+        },
+        zoomRatio = fields.field("zoomRatio", defaults.zoomRatio) {
+            getDouble(it).toFloat().also { value -> require(value.isFinite() && value > 0f) }
+        },
+        controls = decodeControls(fields, defaults.controls),
+        rawControls = decodeControls(fields.section("raw"), defaults.rawControls)
+    )
+
+    private fun decodeControls(fields: PresetFields, controls: CameraControlValues): CameraControlValues {
         val iso = fields.group("iso", controls.isManualIso to controls.isoValue) {
             manual("isManualIso", "isoValue", JSONObject::getInt) { it > 0 }
         }
@@ -243,33 +246,23 @@ internal object PresetCodec {
             require(!isManual || tint != null)
             Triple(isManual, temperature, tint)
         }
-        return PresetRecordingControls(
-            selectedFps = fields.field("selectedFps", defaults.selectedFps) { getInt(it).also { value -> require(value > 0) } },
-            selectedResolution = fields.field("selectedResolution", defaults.selectedResolution) { storageId<Resolution>(it) },
-            selectedAspectRatio = fields.field("selectedAspectRatio", defaults.selectedAspectRatio) {
-                storageId<RecordingAspectRatio>(it)
-            },
-            zoomRatio = fields.field("zoomRatio", defaults.zoomRatio) {
-                getDouble(it).toFloat().also { value -> require(value.isFinite() && value > 0f) }
-            },
-            controls = CameraControlValues(
-                isManualIso = iso.first,
-                isoValue = iso.second,
-                isManualPostRawSensitivity = postRaw.first,
-                postRawSensitivityBoost = postRaw.second,
-                isManualSs = shutter.first,
-                ssValueNanos = shutter.second,
-                isManualEv = fields.field("isManualEv", controls.isManualEv, JSONObject::getBoolean),
-                evValueIndex = fields.field("evValueIndex", controls.evValueIndex, JSONObject::getInt),
-                isLowLightBoostEnabled = fields.field("isLowLightBoostEnabled", controls.isLowLightBoostEnabled, JSONObject::getBoolean),
-                isManualFocus = focus.first,
-                focusDistanceDiopters = focus.second,
-                isManualWb = whiteBalance.first,
-                wbTemp = whiteBalance.second,
-                wbTint = whiteBalance.third,
-                isManualFps = fps.first,
-                fpsRange = fps.second
-            )
+        return CameraControlValues(
+            isManualIso = iso.first,
+            isoValue = iso.second,
+            isManualPostRawSensitivity = postRaw.first,
+            postRawSensitivityBoost = postRaw.second,
+            isManualSs = shutter.first,
+            ssValueNanos = shutter.second,
+            isManualEv = fields.field("isManualEv", controls.isManualEv, JSONObject::getBoolean),
+            evValueIndex = fields.field("evValueIndex", controls.evValueIndex, JSONObject::getInt),
+            isLowLightBoostEnabled = fields.field("isLowLightBoostEnabled", controls.isLowLightBoostEnabled, JSONObject::getBoolean),
+            isManualFocus = focus.first,
+            focusDistanceDiopters = focus.second,
+            isManualWb = whiteBalance.first,
+            wbTemp = whiteBalance.second,
+            wbTint = whiteBalance.third,
+            isManualFps = fps.first,
+            fpsRange = fps.second
         )
     }
 }

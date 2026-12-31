@@ -1,17 +1,15 @@
 # RAW Mode: Encoding and Output
 
-Status: planned, not implemented. Nothing in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. Only the storage for photos exists in code; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
 Everything after the engine's hand-off image (a finished Y'CbCr image; for video, possibly an R'G'B' encoder buffer), for photos and video: storage, how the image reaches the encoder, video encoding, audio, muxing and licensing. The photo files themselves (HEIC, DNG and EXIF) are in [photo-output.md](photo-output.md). Apart from the EXIF block, none of this is TenBitRec code. Kotlin drives platform components in `camera/encoding/`, writing to file descriptors from `data/storage/` (see Storage). The hand-off image itself is described in [engine.md](engine.md).
 
 ## Storage
 
-Today `RecordingStorageManager` serves only CameraX video: for the default folder it returns a video entry's details, and CameraX creates, publishes or deletes the file. The platform components here need an open file instead, so `MediaStorageManager` gains its own path. The CameraX path doesn't change.
+`MediaStorageManager` exists. For CameraX video it returns a video entry's details, and CameraX creates, publishes or deletes the file. `createPhoto` opens the file itself, hidden from galleries until `complete`, and `abort` deletes it. HEIC uses it as DNG does. RAW recordings need the same for video:
 
-- **Collection by type.** HEIC and DNG go to `MediaStore.Images`, video to `MediaStore.Video`, all in `DCIM/TenBitRec`.
-- **`createOutput`** inserts the entry with `IS_PENDING = 1` and opens it read-write, so gallery apps don't see an unfinished file. In a folder the user chose, it creates and opens a document, as today, with the same reported fallback to the default folder.
-- **`complete`** closes the file and clears `IS_PENDING`.
-- **`abort`** closes the file and deletes the entry or document. A failed photo is aborted. A recording that stopped early is completed if its file could be finalized, and aborted otherwise.
+- **Collection by type.** Photos go to `MediaStore.Images`, video to `MediaStore.Video`, all in `DCIM/TenBitRec`.
+- A recording that stopped early is completed if its file could be finalized, and aborted otherwise.
 - A photo's HEIC and DNG are separate outputs, so one can fail without losing the other.
 
 ## Encoder input tiers

@@ -1,6 +1,6 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
-import com.pilerks1.tenbitrec.camera.camerax.CameraControlCoordinator
+import com.pilerks1.tenbitrec.camera.control.CameraControlCoordinator
 import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
@@ -8,7 +8,7 @@ import com.pilerks1.tenbitrec.data.presets.CameraPreset
 import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.data.presets.presetNameError
 import com.pilerks1.tenbitrec.data.storage.AppPreferences
-import com.pilerks1.tenbitrec.data.storage.RecordingStorageManager
+import com.pilerks1.tenbitrec.data.storage.MediaStorageManager
 import com.pilerks1.tenbitrec.data.telemetry.StatsManager
 import com.pilerks1.tenbitrec.ui.camera.CameraRuntime
 import kotlinx.coroutines.CancellationException
@@ -23,7 +23,7 @@ internal class CameraPresetController(
     private val scope: CoroutineScope,
     private val presetManager: PresetManager,
     private val preferencesManager: AppPreferences,
-    private val recordingStorage: RecordingStorageManager,
+    private val mediaStorage: MediaStorageManager,
     private val statsManager: StatsManager,
     private val controlCoordinator: CameraControlCoordinator,
     private val cameraRuntime: CameraRuntime,
@@ -31,6 +31,7 @@ internal class CameraPresetController(
     private val isRecordingBusy: () -> Boolean,
     private val bindImmediately: () -> Unit,
     private val requestRebind: () -> Unit,
+    private val resetCaptureMode: () -> Unit,
     private val setZoomRatio: (Float) -> Unit,
     private val cancelExposureTransition: () -> Unit,
     private val normalizeManualControls: () -> Unit
@@ -154,6 +155,8 @@ internal class CameraPresetController(
         applyPreset(preset)
         selectSavedPreset(preset)
         uiState.update { it.copy(arePresetsInitialized = true) }
+        // Choosing Default resets the mode too. At launch the saved mode stays.
+        if (!isFirstActivation && preset.id == PresetManager.DEFAULT_ID) resetCaptureMode()
         if (isFirstActivation) bindImmediately() else requestRebind()
         applyPresetDestination(preset)
     }
@@ -194,7 +197,7 @@ internal class CameraPresetController(
 
     /** Null is the default folder. An unusable folder is reported, and the current one stays. */
     private suspend fun isUsableDestination(uri: String?): Boolean {
-        val usable = uri?.let { recordingStorage.checkPresetDestination(it) } ?: Result.success(true)
+        val usable = uri?.let { mediaStorage.checkPresetDestination(it) } ?: Result.success(true)
         if (usable.getOrDefault(false)) return true
         reporter.report(IssueCode.PRESET_FOLDER, "applyPreset", usable.exceptionOrNull(),
             mapOf("recovery" to "current folder kept"))

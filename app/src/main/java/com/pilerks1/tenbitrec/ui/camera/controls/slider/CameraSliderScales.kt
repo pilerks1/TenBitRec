@@ -14,6 +14,8 @@ import kotlin.math.roundToLong
 
 object CameraSliderScales {
     private const val MAX_ISO_LIVE_LABEL = "999999"
+    /** In auto exposure the camera can add more gain than the slider reaches. */
+    private const val MAX_DIGITAL_GAIN_LIVE_LABEL = "99.99x"
     /** Live readout shown while a value is unavailable. */
     const val UNAVAILABLE_LABEL = "—"
 
@@ -88,11 +90,14 @@ object CameraSliderScales {
         format = { if (it > 0) "+$it" else it.toString() }
     )
 
-    fun postRawSensitivity(range: Range<Int>): SliderScale<Int> = logarithmicScale(
+    fun digitalGain(range: Range<Int>): SliderScale<Int> = postRawSensitivity(range, listOf(MAX_DIGITAL_GAIN_LIVE_LABEL))
+
+    fun postRawSensitivity(range: Range<Int>, extraLabels: List<String> = emptyList()): SliderScale<Int> = logarithmicScale(
         range.lower.toDouble(), range.upper.coerceAtLeast(range.lower).toDouble(),
         reference = UNITY_POST_RAW_SENSITIVITY_BOOST.toDouble(),
         decode = { it.roundToInt() }, encode = Int::toDouble,
-        format = { String.format(Locale.US, "%.2fx", it.toDouble() / UNITY_POST_RAW_SENSITIVITY_BOOST) }
+        format = { String.format(Locale.US, "%.2fx", it.toDouble() / UNITY_POST_RAW_SENSITIVITY_BOOST) },
+        extraLabels = extraLabels
     )
 
     /**

@@ -1,6 +1,6 @@
 # RAW Mode: Design
 
-Status: planned, not implemented. Milestone 1, the engine core with its desktop app, exists and is described in [../../engine.md](../../engine.md), and so do RAW mode's buttons and settings pages, described in [../../app-structure.md](../../app-structure.md#raw-mode-ui). Nothing else in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. Milestone 1, the engine core with its desktop app, exists and is described in [../../engine.md](../../engine.md), and so do RAW mode's buttons and settings pages, described in [../../app-structure.md](../../raw-mode.md#buttons-and-settings). Nothing else in this doc exists in code yet; existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
 The high-level design of RAW mode, where the app owns Camera2 directly. RAW mode captures photos (a set of RAW frames, one in the first version) and video (continuous RAW frames until recording stops) from one camera session, one native frame loop and one engine, each with its own algorithms and color. Photo is built first; the architecture serves both from the start. The CameraX video mode is unchanged and separate.
 
@@ -24,14 +24,14 @@ The first version is simple: one frame per photo, one RAW stream, a few shaders.
 ## Photo and video
 | | Photo | Video |
 | --- | --- | --- |
-| Capture | One capture request per frame in the set, with the preview and RAW targets (`CONTROL_CAPTURE_INTENT_STILL_CAPTURE`); one frame in the first version | The repeating request gains the RAW target until recording stops |
+| Capture | One capture request per frame in the set, with only the RAW target (`CONTROL_CAPTURE_INTENT_STILL_CAPTURE`); one frame in the first version | The repeating request gains the RAW target until recording stops |
 | Frames | A set, developed as one job | One RAW stream, 3–4 frames in flight |
 | Develop | The photo graph: two tiled dispatches in the first version (RAW → mosaic, mosaic → output; see [passes.md](passes.md#kernels)); heavier algorithms allowed, as added dispatches | The same pass functions fused into as few dispatches as practical, at least two in the first version (benchmarking 2- vs. 3-dispatch layouts; see [passes.md](passes.md#kernels)) |
 | Y'CbCr conversion | Always the engine's | The engine's (encoder tier 1, copy tier) or the encoder's (RGB tiers) |
 | Encoder | Hardware HEIC | Hardware HEVC Main10 first; APV and AV1 where reported |
 | Encoder input tiers | 1 and 4 ([encoding.md](encoding.md#encoder-input-tiers)) | 1–4 |
 | Output | HEIC, and optionally a DNG | A video file with audio |
-| Exposure | Auto: AE's exposure at the press, without waiting. Manual: exactly the preview's values | Follows the user's exposure settings, as in the CameraX video mode |
+| Exposure | Auto: exactly what the camera's AE decides at the press, without waiting. Manual: the sliders' values | Follows the user's exposure settings, as in the CameraX video mode |
 | Leaving the app | Queued photos keep processing until saved (`RawProcessingService`) | Recording stops, as in the CameraX video mode |
 
 Both use the same session, RAW stream, frame loop, frame contract, pass functions, curves, input tiers, encoder tiers and compatibility checks.
@@ -68,14 +68,14 @@ Both use the same session, RAW stream, frame loop, frame contract, pass function
 
 ## RAW settings
 
-The data model `RawSettings` and its pages exist ([../../app-structure.md](../../app-structure.md#raw-mode-ui)). Photos and video each have their own algorithms, color space, tone mapping and curve, so they can differ, for example Apple Log video with BT.709 photos. They share what the one session fixes: the RAW stream's format and size, optical stabilization, autofocus and the preview's dynamic range. Each has its own storage location. Still to come:
+The data model `RawSettings` and its pages exist ([../../app-structure.md](../../raw-mode.md#buttons-and-settings)). Photos and video each have their own algorithms, color space, tone mapping and curve, so they can differ, for example Apple Log video with BT.709 photos. They share what the one session fixes: the RAW stream's format and size, optical stabilization, autofocus and the preview's dynamic range. Each has its own storage location. Still to come:
 
 - **Video algorithms:** each algorithm declares whether it runs at video frame rates and may name a fast variant of itself for video. Video uses the algorithm or its fast variant; an algorithm with neither is unavailable for video at that frame rate (grayed, per the app-wide policy). Photos can use any algorithm.
 - **Output per capture type:** photo (output size, container and quality, DNG save); video (output size, encoder, bitrate, frame rate, audio, Wait For Exposure). In the first version both output sizes are the full binned RAW size ([frame-contract.md](frame-contract.md#output-sizes)).
 
 The RAW stream's minimum frame duration at the chosen format and size sets the top of the frame rate slider ([kotlin-integration.md](kotlin-integration.md#frame-rate-slider)).
 
-**Separate from the CameraX video mode.** RAW mode has its own settings pages and its own values for every setting and every manual control, ISO included, except the display options. Until its session exists, the manual controls are still the CameraX video mode's. The two modes share types and UI code, never values, and switching modes converts nothing. One preset stores both sets side by side, and each mode reads only its own. RAW mode's are new preset keys, following the existing `PresetCodec` rules (new keys only, never reuse a key); a preset without them gives RAW mode its defaults.
+**Separate from the CameraX video mode.** RAW mode has its own settings pages and its own values for every setting and every manual control, ISO included, except the display options. The two modes share types and UI code, never values, and switching modes converts nothing. One preset stores both sets side by side, and each mode reads only its own. RAW mode's are new preset keys, following the existing `PresetCodec` rules (new keys only, never reuse a key); a preset without them gives RAW mode its defaults.
 
 ## Code layout and Kotlin integration
 
@@ -155,10 +155,9 @@ Photo first. Every milestone builds the shared structure (session shape, capture
 1. **Minimal desktop slice (M1).** Exists: [../../engine.md](../../engine.md). Still open: the demosaic's precision ([color-math.md](color-math.md#open-decision-demosaic-precision)).
 2. **Feasibility checks (M2).** Not a step of their own: each runs on the real code of the milestone below that needs it.
 3. **Engine in the app (M3).** Exists: [../../engine-android.md](../../engine-android.md).
-4. **Camera2 RAW session (M4).** The buttons, settings pages and presets exist. Still to come: camera ownership and mode switching, `camera/control/` extraction, `Camera2RequestBackend`, camera 0 at 1×, tap to meter, ISP preview with camera-reported dynamic ranges, one RAW stream from `RawSettings`, native frame loop with packed capture results and one-frame capture sets, aspect/resolution dropdowns, telemetry, smooth rotation. Checks on the S24:
+4. **Camera2 RAW session (M4).** Exists: [../../raw-mode.md](../../raw-mode.md), with photos saved as DNG. Checks still open on the S24:
    - Preview + RAW at 30 fps for 10 minutes, logging drops, spacing and thermals. It decides whether RAW video is worth building.
-   - An HLG preview beside the RAW stream; SDR is the fallback ([preview.md](preview.md)).
-   - Actual RAW metadata: neutral and gains, black and white levels, shading map, `SENSOR_GREEN_SPLIT`, hot-pixel map, packed RAW effective codes, center vs. corner noise.
+   - Actual RAW metadata: white balance gains, `SENSOR_GREEN_SPLIT`. Neutral, levels, matrices and the shading map match the DNG, and RAW12 uses the same codes as 16-bit RAW; the phone offers no hot-pixel map, RAW10 or RAW14.
 5. **Photo slice (M5).** Capture → copy tier → M1 graph → `6.1` Y′CbCr → hardware HEIC encoder and `MediaMuxer` (+ optional DNG, EXIF) → `MediaStorageManager` → foreground service and queue budget. Includes the automatic gain check ([calibration.md](calibration.md#gain-check)). HEIC output is validated first, at 8 and 10 bits, including Apple Log's unspecified transfer ([compatibility-encoders.md](compatibility-encoders.md#output-validation)), because a bad result changes the output formats.
 6. **Video slice & recording (M6).** Repeating request with RAW target, frame slots depth 3–4, fused shader from the same pass functions, copy/tier-2 encoder → HEVC Main10 at 30 fps; then audio capture/encoding, muxing, A/V sync, and storage-full/thermal stops. HEVC Main10 output gets the same validation first.
 

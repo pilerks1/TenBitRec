@@ -2,6 +2,9 @@ package com.pilerks1.tenbitrec.ui.camera
 
 import android.util.Range
 import android.util.Rational
+import android.util.Size
+import com.pilerks1.tenbitrec.camera.camera2.RawCamera
+import com.pilerks1.tenbitrec.camera.camera2.RawStreamCapabilities
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.Camera2ModeCapabilities
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
@@ -13,6 +16,8 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
+import com.pilerks1.tenbitrec.camera.model.RawControlLimits
+import com.pilerks1.tenbitrec.camera.model.RawFormat
 import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RecordingOptions
 import com.pilerks1.tenbitrec.camera.model.StabilizationSupport
@@ -20,6 +25,7 @@ import com.pilerks1.tenbitrec.camera.model.VideoColorOption
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.camera.model.ZoomInventory
 import com.pilerks1.tenbitrec.camera.model.ZoomShortcut
+import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
 
@@ -106,6 +112,21 @@ private object UiTestbedCameraData {
         maxTonemapCurvePoints = 1024,
         zoomRatioRange = Range(testbedZoomState.minRatio, testbedZoomState.maxRatio)
     )
+
+    /** RAW12 is this phone's packed format. */
+    val rawCameras = listOf(RawFormat.RAW12, RawFormat.UNPACKED).associateWith(::rawCamera)
+
+    private fun rawCamera(format: RawFormat) = RawCamera(
+        capabilities = allControlsCapabilities.copy(
+            isoRange = Range(50, 800),
+            postRawSensitivityBoostRange = Range(25, 3200),
+            fpsRanges = allControlsCapabilities.fpsRanges.filter { it.upper <= 30 },
+            supportsLowLightBoost = false,
+            raw = RawControlLimits(analogIsoLimit = 800, minFps = 1, maxFps = 30)
+        ),
+        stream = RawStreamCapabilities(format, Size(4080, 3060), Size(1440, 1080), maxFps = 30, sensorOrientation = 90),
+        previewRanges = listOf(PreviewDynamicRange.SDR, PreviewDynamicRange.HLG)
+    )
 }
 
 /**
@@ -131,8 +152,8 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
             is CameraUiEvent.SetLowLightBoost -> setLowLightBoost(event.enabled, currentState)
             is CameraUiEvent.StartMetering,
             is CameraUiEvent.RemapMetering,
-            is CameraUiEvent.CancelMetering,
-            is CameraUiEvent.TakePhoto -> null
+            is CameraUiEvent.CancelMetering -> null
+            is CameraUiEvent.TakePhoto -> currentState.copy(photoCount = currentState.photoCount + 1)
             // Only the buttons change; nothing is recorded and the timer stays at zero.
             is CameraUiEvent.ToggleRecording -> currentState.copy(isRecording = !currentState.isRecording, isPaused = false)
             is CameraUiEvent.TogglePause -> currentState.copy(isPaused = !currentState.isPaused)
@@ -146,7 +167,7 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
         if (enabled && !currentState.isLowLightBoostEligible) return null
         val generation = (currentState.lowLightBoostRequest.generation ?: 0L) + 1
         return currentState.copy(
-            manualControlsState = currentState.manualControlsState.copy(isLowLightBoostEnabled = enabled),
+            cameraXControls = currentState.cameraXControls.copy(isLowLightBoostEnabled = enabled),
             lowLightBoostRequest = LowLightBoostRequestState(generation),
             lowLightBoostState = LowLightBoostObservation(
                 generation,
@@ -157,9 +178,10 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
 
     private fun newTestbedState(): CameraUiState = CameraUiState(
         isCameraReady = true,
-        isRawCaptureAvailable = true,
+        isRawRecordingAvailable = true,
         previewPlaceholderLabel = "UI TESTBED — NO CAMERA",
-        cameraCapabilities = UiTestbedCameraData.allControlsCapabilities,
+        cameraXCapabilities = UiTestbedCameraData.allControlsCapabilities,
+        rawModeSupport = RawModeSupport.Available(UiTestbedCameraData.rawCameras),
         zoomState = UiTestbedCameraData.testbedZoomState,
         recordingOptions = UiTestbedCameraData.recordingOptions,
         previewOptions = UiTestbedCameraData.previewOptions,

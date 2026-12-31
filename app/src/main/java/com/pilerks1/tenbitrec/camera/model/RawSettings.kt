@@ -1,10 +1,17 @@
 package com.pilerks1.tenbitrec.camera.model
 
-enum class RawFormat(override val storageId: String, val displayName: String, val isBuilt: Boolean) : StorageIdentified {
-    RAW_SENSOR("raw_sensor", "16-bit", true),
-    RAW12("raw12", "12-bit Packed", false),
-    RAW10("raw10", "10-bit Packed", false)
+import android.util.Range
+
+/** How the camera delivers each photosite. [bits] matches `RawPacking` in raw_unpacker.h. Android has no 8-bit RAW. */
+enum class RawFormat(override val storageId: String, val displayName: String, val bits: Int) : StorageIdentified {
+    RAW10("raw10", "RAW10", 10),
+    RAW12("raw12", "RAW12", 12),
+    RAW14("raw14", "RAW14", 14),
+    UNPACKED("raw_sensor", "Unpacked", 16)
 }
+
+/** What a RAW session is built from. Changing it reopens the camera. A null [previewRange] is Auto, which is SDR. */
+data class RawCaptureConfiguration(val format: RawFormat, val previewRange: PreviewDynamicRange? = null)
 
 /** One way to run a [RawStep]. Only a built algorithm has an engine shader; the others are shown but can't be picked. */
 enum class RawAlgorithm(override val storageId: String, val displayName: String, val isBuilt: Boolean) : StorageIdentified {
@@ -89,10 +96,15 @@ data class RawPipeline(
 
 /** Fixed by the one camera session, so photos and video share it. */
 data class RawCameraSettings(
-    val format: RawFormat = RawFormat.RAW_SENSOR,
+    /** Null is the phone's best one: packed at the sensor's bit depth, or else unpacked. */
+    val format: RawFormat? = null,
     val isOpticalStabilizationEnabled: Boolean = true,
     val autofocus: Camera2ModeOverride = Camera2ModeOverride(),
-    val isWaitToLockAeEnabled: Boolean = true
+    val isWaitToLockAeEnabled: Boolean = true,
+    /** The preview's auto exposure frame rate range while framing. Null is the phone's widest. */
+    val previewFrameRate: Range<Int>? = null,
+    /** Null is Auto, which is SDR. */
+    val previewDynamicRange: PreviewDynamicRange? = null
 )
 
 /** Fixed until the photo encoder exists. */
@@ -100,7 +112,7 @@ data class RawPhotoOutput(
     val format: String = "HEIC",
     val bitDepth: Int = 8,
     val quality: Int = 95,
-    val saveDng: Boolean = false
+    val saveDng: Boolean = true
 )
 
 /** Fixed until the video encoder exists. A null codec or empty bitrate means Auto. */

@@ -1,9 +1,13 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestSupersededException
-import com.pilerks1.tenbitrec.camera.camera2.InteropSettings
-import com.pilerks1.tenbitrec.camera.camerax.CameraControlCoordinator
-import com.pilerks1.tenbitrec.camera.camerax.DesiredCameraState
+import com.pilerks1.tenbitrec.camera.camera2.IspRequestSettings
+import com.pilerks1.tenbitrec.camera.control.CameraControlCoordinator
+import com.pilerks1.tenbitrec.camera.control.DesiredCameraState
+import com.pilerks1.tenbitrec.camera.model.Camera2Control
+import com.pilerks1.tenbitrec.camera.model.Camera2Settings
+import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.ExposureMode
 import com.pilerks1.tenbitrec.camera.model.UNITY_POST_RAW_SENSITIVITY_BOOST
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
@@ -37,9 +41,13 @@ internal class ManualControlsController(
     }
 
     fun normalizeManualControls() {
-        val caps = uiState.value.cameraCapabilities ?: return
-        uiState.update {
-            it.copy(manualControlsState = ManualControlsTransitions.normalize(it.manualControlsState, caps, it.selectedFps, it.previewSettings.frameRate))
+        uiState.update { state ->
+            fun normalized(controls: ManualControlsState, caps: CameraCapabilities?) = if (caps == null) controls
+                else ManualControlsTransitions.normalize(controls, caps, state.selectedFps, state.previewSettings.frameRate)
+            state.copy(
+                cameraXControls = normalized(state.cameraXControls, state.cameraXCapabilities),
+                rawControls = normalized(state.rawControls, state.rawCamera?.capabilities)
+            )
         }
     }
 
@@ -49,10 +57,12 @@ internal class ManualControlsController(
         val caps = currentUi.cameraCapabilities
         val telemetry = telemetryCoordinator.currentCameraTelemetry()
         val oldControls = currentUi.manualControlsState
+        val rawIso = telemetry.sensorSensitivityIso?.let { caps?.raw?.split(it, telemetry.postRawSensitivityBoost) }
         val exposureDefaults = ManualControlsTransitions.ExposureDefaults(
-            isoValue = telemetry.sensorSensitivityIso,
+            isoValue = rawIso?.analogIso ?: telemetry.sensorSensitivityIso,
             shutterNanos = telemetry.shutterNanos,
-            postRawSensitivityBoost = telemetry.postRawSensitivityBoost ?: UNITY_POST_RAW_SENSITIVITY_BOOST
+            postRawSensitivityBoost = rawIso?.digitalGain ?: telemetry.postRawSensitivityBoost
+                ?: UNITY_POST_RAW_SENSITIVITY_BOOST
         )
         val (newState, triggersRebind) = ManualControlsTransitions.calculateNextState(
             oldControls,
@@ -63,7 +73,7 @@ internal class ManualControlsController(
             updater
         )
         if (!cameraRuntime.usesCameraHardware) {
-            uiState.update { it.copy(manualControlsState = newState) }
+            uiState.update { it.withManualControls(newState) }
             return
         }
 
@@ -80,7 +90,7 @@ internal class ManualControlsController(
             return
         }
 
-        uiState.update { it.copy(manualControlsState = newState) }
+        uiState.update { it.withManualControls(newState) }
 
         if (triggersRebind) requestRebind()
         applyCameraControls(coalesce = true)
@@ -95,10 +105,8 @@ internal class ManualControlsController(
         exposureTransitionJob?.cancel()
         val generation = ++exposureTransitionGeneration
         uiState.update {
-            it.copy(
-                manualControlsState = it.manualControlsState.copy(isLowLightBoostEnabled = targetControls.isLowLightBoostEnabled),
-                isExposureTransitioning = true
-            )
+            it.withManualControls(it.manualControlsState.copy(isLowLightBoostEnabled = targetControls.isLowLightBoostEnabled))
+                .copy(isExposureTransitioning = true)
         }
 
         exposureTransitionJob = scope.launch {
@@ -111,7 +119,9 @@ internal class ManualControlsController(
                         postRawSensitivityBoost = oldControls.postRawSensitivityBoost ?: defaults.postRawSensitivityBoost
                     ),
                     target = buildDesiredCameraState(targetControls),
-                    waitToLockAe = uiState.value.isWaitToLockAeEnabled
+                    waitToLockAe = uiState.value.let {
+                        if (it.captureMode == CaptureMode.RAW) it.rawSettings.camera.isWaitToLockAeEnabled else it.isWaitToLockAeEnabled
+                    }
                 )
             } catch (_: CameraRequestSupersededException) {
                 // A rebind or newer transition owns the camera now.
@@ -121,10 +131,12 @@ internal class ManualControlsController(
             } finally {
                 if (generation == exposureTransitionGeneration) {
                     uiState.update {
-                        it.copy(
-                            manualControlsState = resolved ?: it.manualControlsState,
-                            isExposureTransitioning = false
-                        )
+                        // A failed RAW handoff may return to auto, where fewer frame rates are allowed.
+                        val controls = resolved?.let { values ->
+                            it.cameraCapabilities?.takeIf { caps -> caps.raw != null }
+                                ?.let { caps -> ManualControlsTransitions.withRawFrameRate(values, caps) } ?: values
+                        }
+                        it.withManualControls(controls ?: it.manualControlsState).copy(isExposureTransitioning = false)
                     }
                 }
             }
@@ -137,7 +149,7 @@ internal class ManualControlsController(
         val current = uiState.value
         if (enabled && (!current.isLowLightBoostEligible || !current.isCameraReady || current.isExposureTransitioning)) return
         if (current.manualControlsState.isLowLightBoostEnabled == enabled) return
-        uiState.update { it.copy(manualControlsState = it.manualControlsState.copy(isLowLightBoostEnabled = enabled)) }
+        uiState.update { it.withManualControls(it.manualControlsState.copy(isLowLightBoostEnabled = enabled)) }
         applyCameraControls()
     }
 
@@ -145,13 +157,24 @@ internal class ManualControlsController(
         val state = uiState.value
         return DesiredCameraState(
             controls = controls,
-            settings = InteropSettings(
+            settings = if (state.captureMode == CaptureMode.RAW) rawRequestSettings(state) else IspRequestSettings(
                 gamma = state.gammaSettings,
                 camera2 = state.camera2Settings
             ),
             capabilities = state.cameraCapabilities,
             selectedFps = state.selectedFps,
             previewFpsRange = state.previewSettings.frameRate
+        )
+    }
+
+    /** RAW mode sends no tone curve and no processing overrides, which would change only the preview. */
+    private fun rawRequestSettings(state: CameraUiState): IspRequestSettings {
+        val camera = state.rawSettings.camera
+        return IspRequestSettings(
+            camera2 = Camera2Settings(mapOf(Camera2Control.CONTROL_AF_MODE to camera.autofocus)),
+            opticalStabilization = camera.isOpticalStabilizationEnabled
+                .takeIf { state.cameraCapabilities?.supportsOpticalStabilization == true },
+            previewFrameRate = camera.previewFrameRate
         )
     }
 

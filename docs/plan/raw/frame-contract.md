@@ -1,6 +1,6 @@
 # RAW Mode: Frame Contract
 
-Status: planned, not implemented. The parts the photo baseline reads exist in the engine's `core/contract/` and are described in [../../engine.md](../../engine.md#input): CFA pattern, calibrations, analog balance, frame size, levels, neutral, shading map and grey point. The rest of this doc doesn't exist in code yet.
+Status: planned, not implemented. The parts the photo baseline reads exist in the engine's `core/contract/` and are described in [../../engine.md](../../engine.md#input): CFA pattern, calibrations, analog balance, frame size, levels, neutral, shading map and grey point. The phone packs the same fields, plus photo id, timestamp, exposure and digital gain ([../../engine-android.md](../../engine-android.md#frame-loop)). The rest of this doc doesn't exist in code yet.
 
 The engine has one input contract, used the same way on the phone and on the desktop. It has two parts: what the sensor delivered (one or more frames), and what to do with it. On the phone it is built from Camera2 metadata; on the desktop it is built from a DNG's tags.
 
@@ -13,7 +13,6 @@ From the camera's `CameraCharacteristics`. The first version uses only camera 0 
 - CFA arrangement (RGGB, GRBG, GBRG, BGGR, mono) and the size of its same-color blocks (1 × 1 for Bayer, 2 × 2 for quad-Bayer)
 - Static black level pattern, white level
 - Reference illuminants 1 and 2; color matrices 1/2; forward matrices 1/2; calibration transforms 1/2; analog balance (identity on Android when absent; carried from external DNGs on desktop)
-- Whether lens shading is already applied to RAW (`SENSOR_INFO_LENS_SHADING_APPLIED`)
 - Optical black regions (`SENSOR_OPTICAL_BLACK_REGIONS`), green split (`SENSOR_GREEN_SPLIT`), and lens intrinsics and distortion, where reported (packed in the early milestone along with all other RAW-photo Camera2 constants)
 
 ## `CaptureSet` (per photo or recording)

@@ -2,19 +2,19 @@
 
 Status: current. Planned changes for RAW mode are in [plan/existing-code.md](plan/existing-code.md).
 
-Rules for describing the hardware, compiling requests, submitting them, and reading results. The sections up to Results apply to every pipeline; the CameraX video pipeline section at the end holds what only CameraX does. App-wide rules are in [app-structure.md](app-structure.md).
+Rules for describing the hardware, compiling requests, submitting them, and reading results. The sections up to Results apply to every pipeline; the CameraX video pipeline section at the end holds what only CameraX does, and [raw-mode.md](raw-mode.md) what only RAW mode does. App-wide rules are in [app-structure.md](app-structure.md).
 
 ## Layer boundary
 
-`camera/camera2` depends only on Android Camera2 and `camera/model`. It must not import CameraX, Compose, or ViewModels. Only `camera/camerax` submits requests to the camera.
+`camera/camera2` depends only on Android Camera2 and `camera/model`. It must not import CameraX, Compose, or ViewModels. `camera/control` holds the control rules every pipeline shares and has the same limits. It reaches the camera only through `CameraRequestBackend`, and through `ZoomAndBoostBackend` for zoom and low-light boost. Only `camera/camerax` and `camera/direct` ([raw-mode.md](raw-mode.md)) implement them and submit requests, each while its mode is active.
 
-`data/storage` is independent of CameraX. `RecordingStorageManager` picks the save location and returns a `RecordingTarget`: an open document descriptor or a MediaStore entry. `CameraXRecordingManager` turns that target into CameraX output options, so another encoder could reuse the same storage code.
+`data/storage` is independent of CameraX. `MediaStorageManager` picks the save location and returns a `MediaTarget`: an open document descriptor or a MediaStore entry. `CameraXRecordingManager` turns that target into CameraX output options, so another encoder could reuse the same storage code.
 
 The only `data` code that uses CameraX is `CompatibilityScanner`, by design: its `VideoCapture`/`SessionConfig` support queries are CameraX questions.
 
 ## Three sources of truth
 
-- **Hardware description.** `CameraCatalog` reads `CameraCharacteristics` without opening a camera. It caches only successful reads, so a failed read is retried on the next call, and invalidates the cache when the CAMERA permission changes. `CameraCapabilitiesReader` projects these descriptors into `CameraCapabilities`. CameraX separately reports low-light availability. `DefaultBackCameraRepository` resolves the default CameraX back camera and builds the zoom inventory from catalog metadata.
+- **Hardware description.** `CameraCatalog` reads `CameraCharacteristics` without opening a camera. It caches only successful reads, so a failed read is retried on the next call, and invalidates the cache when the CAMERA permission changes. `CameraCapabilitiesReader` projects these descriptors into `CameraCapabilities`. CameraX separately reports low-light availability. `CameraXProvider` resolves CameraX's default back camera, and `CameraZoomInventory.kt` builds the zoom inventory from catalog metadata.
 - **Requested values.** `CameraRequestOverrides` holds only the values this app requests. It holds no measurements and no complete request. Removing a key releases the app's override for it.
 - **Observed results.** `CameraFrameMetadata` reads a completed capture's request and result from the logical `TotalCaptureResult`. Reported values may differ from requested ones.
 
@@ -28,14 +28,16 @@ Sensor timestamps and local receipt timestamps use different clocks unless the d
 
 The coordinator compiles one complete desired state. There is no owner/contribution registry. Override values are immutable Camera2 parameters: scalars, `Range`, and cached `TonemapCurve` instances. Mutable arrays, `Rect`, or `Location` values would need an explicit copying policy before they could be added.
 
-`CameraControlCoordinator` serializes override writes and CameraX-native metering and low-light operations. Zoom also goes through it, but is sent immediately without waiting for the writer; a newer zoom request supersedes the older one. For override writes:
+`CameraControlCoordinator` serializes override writes, metering and low-light operations. Zoom also goes through it, but is sent immediately without waiting for the writer; a newer zoom request supersedes the older one. For override writes:
 
 - It keeps the desired state while a submission is in flight.
 - It coalesces drag updates at a 33 ms cadence and always flushes the final value.
 
 The request backend replaces the whole app-owned key set on every submission (see [Request backend](#request-backend) for how). A snapshot equal to the last successful one causes no submission.
 
-Submitting a request does not mean the camera applied it. A failed or canceled submission invalidates the submission cache. The next explicit operation then reconciles the full desired set. There is no unbounded retry loop. Generation checks keep late completions and results from updating a new attachment.
+Submitting a request does not mean the camera applied it. A failed or canceled submission invalidates the submission cache. The next explicit operation then reconciles the full desired set. There is no unbounded retry loop. Generation checks keep late completions and results from updating a new attachment. `detach` takes the backend being detached and ignores any that isn't the attached one.
+
+**Metering.** `RegionalMeteringPolicy.kt` decides which 3A routines a tap applies to (`MeteringFlags`) and when a temporary tap ends: once 3A has settled, or had 1 second to do so, the next lasting search ends it. The preview turns a tap into a `MeteringTarget`, a point from 0 to 1 in the preview buffer's own orientation, and the backend turns that into its camera's metering regions.
 
 ## Exposure handoffs
 
@@ -80,7 +82,7 @@ CameraX owns the camera, preview and recording, and the app's manual controls re
 
 ### Session flow
 
-`CameraXSessionManager` binds the use cases that `CameraXSessionFactory` builds, with preview and recorder configuration from `CameraXPreviewConfiguration` and `CameraXRecordingConfiguration`. `CameraXRecordingManager` records to destinations that `RecordingStorageManager` resolves. A repeating-capture callback hands each frame to `TelemetryCoordinator`, which passes it to `CameraResultReader` and latches accepted frames for presentation. `CameraControlCoordinator` observes the same reader.
+`CameraXSessionManager` binds the use cases that `CameraXSessionFactory` builds, with preview and recorder configuration from `CameraXPreviewConfiguration` and `CameraXRecordingConfiguration`. `CameraXRecordingManager` records to destinations that `MediaStorageManager` resolves. A repeating-capture callback hands each frame to `TelemetryCoordinator`, which passes it to `CameraResultReader` and latches accepted frames for presentation. `CameraControlCoordinator` observes the same reader.
 
 CameraX owns its `CameraDevice`, session, surfaces, templates, and repeating requests. Callbacks must never close those objects or submit requests to them directly.
 
@@ -88,7 +90,7 @@ CameraX owns its `CameraDevice`, session, surfaces, templates, and repeating req
 
 `CameraXRequestBackend` replaces the whole app-owned key set in one `applyCamera2Interop` block: it clears all capture request options, then sets every current override, because CameraX may reuse a `CameraControl` across binds. A snapshot equal to the last successful one causes no interop call.
 
-Zoom (`setZoomRatio`), metering (`startFocusAndMetering`), and low-light boost (`enableLowLightBoostAsync`) are CameraX-native `CameraControl` operations. `CameraControlCoordinator` serializes them with override writes (see Request compilation and submission). In the exposure handoff, a completed interop future alone does not count as confirmation.
+Zoom (`setZoomRatio`), metering (`startFocusAndMetering`, with a point made from the `MeteringTarget`), and low-light boost (`enableLowLightBoostAsync`) are CameraX-native `CameraControl` operations. `CameraControlCoordinator` serializes them with override writes (see Request compilation and submission). In the exposure handoff, a completed interop future alone does not count as confirmation.
 
 ### Settings policy (CameraX-specific)
 

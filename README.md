@@ -84,7 +84,7 @@ Software defined, GPU shader accelerated custom image processing pipeline (using
 
 # Desktop RAW App
 
-The [desktop](desktop) folder holds a small Windows app that runs the start of the RAW pipeline: a C++/Vulkan engine with Slang shaders, in [app/src/main/cpp/engine](app/src/main/cpp/engine). It turns Bayer DNGs, from a connected phone or from the PC, into 16-bit PNGs, one at a time or a whole folder. The Android app contains the same engine, but so far only checks the phone's GPU with it. The desktop app is not part of the Android download. Use it to try your own image processing shaders on real RAW photos.
+The [desktop](desktop) folder holds a small Windows app that runs the start of the RAW pipeline: a C++/Vulkan engine with Slang shaders, in [app/src/main/cpp/engine](app/src/main/cpp/engine). It turns Bayer DNGs, from a connected phone or from the PC, into 16-bit PNGs, one at a time or a whole folder. The Android app contains the same engine, but so far only checks the phone's GPU with it; debug builds have a RAW mode that saves DNGs. The desktop app is not part of the Android download. Use it to try your own image processing shaders on real RAW photos.
 
 You need Windows, a GPU with a current Vulkan driver, and:
 

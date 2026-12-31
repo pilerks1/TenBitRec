@@ -27,6 +27,8 @@ internal object GpuDescriptionCodec {
         PipelineTest(uint(), int(), int(), int(), int())
     }
 
+    fun decodeHandle(buffer: ByteBuffer): Long = Reader(buffer).long()
+
     fun decodeMessage(buffer: ByteBuffer): String = Reader(buffer).text()
 
     private fun Reader.identity() = GpuIdentity(

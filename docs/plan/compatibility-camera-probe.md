@@ -7,7 +7,7 @@ Every compatibility check that needs live frames, so the report has to take the 
 ## Taking the camera
 
 - **When:** the user starts it from the compatibility screen, and it runs again only on request. It never runs at launch.
-- **Release first:** the active pipeline gives the camera up through `CameraSessionManager.deactivate()` ([raw/camera-session.md](raw/camera-session.md#camera-ownership)), and the probe opens it only once the close is confirmed. Today the CameraX session can stay bound while the compatibility screen is open, so this step is new. Going back to the camera screen binds again through the normal path.
+- **Release first:** the active pipeline gives the camera up through `CameraSessionManager.deactivate()` ([raw/camera-session.md](../raw-mode.md#who-owns-the-camera)), and the probe opens it only once the close is confirmed. Today the CameraX session can stay bound while the compatibility screen is open, so this step is new. Going back to the camera screen binds again through the normal path.
 - **Interruption:** leaving the screen, backgrounding the app or another app taking the camera cancels the probe, releases everything it opened, and keeps the finished results, marked incomplete.
 - **Results** are saved with the report's tests, under the GPU key ([compatibility-report.md](compatibility-report.md#cache-keys)), because the zero-copy results depend on the GPU driver.
 - **Code:** `data/compatibility/`: `CameraProbe.kt` (ownership, order, cancellation), `RawCaptureProbe.kt` (through the real `camera/direct/` code), `CameraXProbe.kt` (through the real CameraX session code).

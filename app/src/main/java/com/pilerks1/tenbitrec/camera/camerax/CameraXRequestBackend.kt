@@ -3,21 +3,25 @@ package com.pilerks1.tenbitrec.camera.camerax
 import androidx.camera.camera2.interop.applyCamera2Interop
 import androidx.camera.core.CameraControl
 import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.MeteringPoint
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import com.google.common.util.concurrent.ListenableFuture
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestOverrides
 import com.pilerks1.tenbitrec.camera.camera2.CameraRequestSupersededException
+import com.pilerks1.tenbitrec.camera.control.CameraRequestBackend
+import com.pilerks1.tenbitrec.camera.control.ZoomAndBoostBackend
+import com.pilerks1.tenbitrec.camera.model.MeteringFlags
+import com.pilerks1.tenbitrec.camera.model.MeteringTarget
 import kotlinx.coroutines.guava.await
 
 /** Only this adapter writes CameraX interop. Its caller serializes all operations. */
 class CameraXRequestBackend(
-    val generation: Long,
+    override val generation: Long,
     private val control: CameraControl,
-    private val isCurrent: (CameraXRequestBackend) -> Boolean
-) {
+    private val isCurrent: (CameraRequestBackend) -> Boolean
+) : CameraRequestBackend, ZoomAndBoostBackend {
     private var successful: CameraRequestOverrides? = null
 
-    suspend fun apply(overrides: CameraRequestOverrides) {
+    override suspend fun apply(overrides: CameraRequestOverrides) {
         ensureActive()
         if (successful == overrides) return
         try {
@@ -38,17 +42,28 @@ class CameraXRequestBackend(
         }
     }
 
-    suspend fun setLowLightBoost(enabled: Boolean) = awaitCurrent {
+    override suspend fun setLowLightBoost(enabled: Boolean) = awaitCurrent {
         control.enableLowLightBoostAsync(enabled).await()
+        Unit
     }
 
-    suspend fun applyMetering(point: MeteringPoint, flags: Int) = awaitCurrent {
-        control.startFocusAndMetering(FocusMeteringAction.Builder(point, flags)
+    override suspend fun applyMetering(target: MeteringTarget, flags: Int) = awaitCurrent {
+        val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(target.x, target.y)
+        control.startFocusAndMetering(FocusMeteringAction.Builder(point, cameraXFlags(flags))
             .setLockingMode(0).disableAutoCancel().build()).await()
         Unit
     }
 
-    suspend fun cancelMetering() = awaitCurrent { control.cancelFocusAndMetering().await() }
+    override suspend fun cancelMetering() = awaitCurrent {
+        control.cancelFocusAndMetering().await()
+        Unit
+    }
+
+    private fun cameraXFlags(flags: Int): Int = listOf(
+        MeteringFlags.AF to FocusMeteringAction.FLAG_AF,
+        MeteringFlags.AE to FocusMeteringAction.FLAG_AE,
+        MeteringFlags.AWB to FocusMeteringAction.FLAG_AWB
+    ).filter { (flag, _) -> flags and flag != 0 }.fold(0) { all, (_, flag) -> all or flag }
 
     private suspend fun <T> awaitCurrent(block: suspend () -> T): T {
         ensureActive()
@@ -59,7 +74,7 @@ class CameraXRequestBackend(
         }
     }
 
-    fun setZoomRatio(ratio: Float): ListenableFuture<Void> {
+    override fun setZoomRatio(ratio: Float): ListenableFuture<Void> {
         ensureActive()
         return control.setZoomRatio(ratio)
     }
@@ -68,7 +83,7 @@ class CameraXRequestBackend(
         if (!isCurrent(this)) throw CameraRequestSupersededException()
     }
 
-    fun detach() {
+    override fun detach() {
         control.cancelFocusAndMetering()
     }
 }

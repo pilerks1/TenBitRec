@@ -4,6 +4,7 @@ import com.pilerks1.tenbitrec.camera.model.BUILT_RAW_CURVES
 import com.pilerks1.tenbitrec.camera.model.Camera2ModeOverride
 import com.pilerks1.tenbitrec.camera.model.GammaCurve
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
+import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.RawAlgorithm
 import com.pilerks1.tenbitrec.camera.model.RawCameraSettings
 import com.pilerks1.tenbitrec.camera.model.RawFormat
@@ -24,10 +25,13 @@ internal object RawSettingsCodec {
 
     fun encode(value: RawSettings) = JSONObject().apply {
         put("camera", JSONObject().apply {
-            put("format", value.camera.format.storageId)
+            // "format" held a value nobody could choose, so it is no longer read.
+            putNullable("rawFormat", value.camera.format?.storageId)
             put("isOpticalStabilizationEnabled", value.camera.isOpticalStabilizationEnabled)
             put("autofocus", encodeModeOverride(value.camera.autofocus))
             put("isWaitToLockAeEnabled", value.camera.isWaitToLockAeEnabled)
+            putRange("previewFrameRate", value.camera.previewFrameRate)
+            putNullable("previewDynamicRange", value.camera.previewDynamicRange?.storageId)
         })
         put("photo", encodePipeline(value.photo))
         put("video", encodePipeline(value.video))
@@ -37,14 +41,16 @@ internal object RawSettingsCodec {
         val camera = fields.section("camera")
         return defaults.copy(
             camera = RawCameraSettings(
-                format = camera.field("format", defaults.camera.format) {
-                    storageId<RawFormat>(it).also { format -> require(format.isBuilt) }
-                },
+                format = camera.field("rawFormat", defaults.camera.format) { key -> nullable(key) { storageId<RawFormat>(it) } },
                 isOpticalStabilizationEnabled = camera.field("isOpticalStabilizationEnabled",
                     defaults.camera.isOpticalStabilizationEnabled, JSONObject::getBoolean),
                 autofocus = camera.field("autofocus", defaults.camera.autofocus, JSONObject::modeOverride),
                 isWaitToLockAeEnabled = camera.field("isWaitToLockAeEnabled",
-                    defaults.camera.isWaitToLockAeEnabled, JSONObject::getBoolean)
+                    defaults.camera.isWaitToLockAeEnabled, JSONObject::getBoolean),
+                previewFrameRate = camera.field("previewFrameRate", defaults.camera.previewFrameRate) { range(it) },
+                previewDynamicRange = camera.field("previewDynamicRange", defaults.camera.previewDynamicRange) { key ->
+                    nullable(key) { storageId<PreviewDynamicRange>(it) }
+                }
             ),
             photo = decodePipeline(fields.section("photo"), defaults.photo),
             video = decodePipeline(fields.section("video"), defaults.video)
