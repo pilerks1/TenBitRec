@@ -14,12 +14,12 @@ Where RAW mode's Kotlin code goes and how it drives the native engine: packages,
 | `camera/control/` (exists) | Later also `AppAutoExposure` and `AppAutoWhiteBalance` ([../app-ae-wb.md](../app-ae-wb.md)). |
 | `camera/camerax/` | The CameraX video mode only. |
 | `camera/direct/` (exists) | Gains recording requests. |
-| `camera/processing/` (exists, [../../engine-android.md](../../engine-android.md#kotlin-side)) | The native engine bridge. `RawProcessingEngine` gains the engine handle. `FrameContractCodec` gains the fields the engine will read. New: `RawProcessingService` (foreground service), the engine and encoder checks in `RawModeSupport` (the gate, which exists), `ProcessingTierSelector` (input and encoder tiers from the probe results). No Compose or ViewModel imports; knows nothing about encoders. |
+| `camera/processing/` (exists, [../../engine-android.md](../../engine-android.md#kotlin-side)) | The native engine bridge. New: the engine and encoder checks in `RawModeSupport` (the gate, which exists), `ProcessingTierSelector` (input and encoder tiers from the probe results). No Compose or ViewModel imports; knows nothing about encoders. |
 | `camera/encoding/` (exists) | The hand-off consumers. Photos: `StillDngWriter` (exists), `StillHeifEncoder` (drives `MediaCodec` and `MediaMuxer`), `StillExifBuilder`. Video: `RawVideoEncoder` (video encoder input and muxing) and `RawAudioRecorder` (audio capture and encoding). `RawEncoderCapabilities` describes every encoder RAW mode can use. Future encoders are siblings named by format. |
 | `camera/model/` | `RawSettings.kt` exists. New: `RawCaptureConfiguration` holds what a RAW session is built from: the RAW format, RAW size and preview dynamic range. Only changing one of them rebinds. `CaptureConfiguration` stays as it is, for the CameraX video mode only. |
 | `camera/encoding/`, continued | `RawOutputCoordinator` (exists for photos): the process-scoped owner of unfinished photos and recordings (see below). |
 | `data/storage/` | `MediaStorageManager` gains the files of RAW recordings ([encoding.md](encoding.md#storage)). |
-| `data/calibration/` (new) | Sensor calibration results and their `Codec` ([calibration.md](calibration.md#code)). |
+| `data/calibration/` (new) | Sensor calibration results and their `Codec` ([calibration.md](../../calibration.md#code)). |
 | `ui/camera/state/` | `RawCaptureController` (exists for photos) gains recording. |
 
 Only `camera/camerax/` and `camera/direct/` submit requests to a camera, each through its own `CameraRequestBackend`, and only while its mode is active.
@@ -34,19 +34,15 @@ The native engine's own layout is in [engine.md](engine.md).
 
 ### `RawProcessingEngine`
 
-- Exists for the compatibility report, process-wide and with the one thread for JNI calls. It gains the native handle; the rules are in [native-code.md](native-code.md#kotlin-side).
+- Exists, process-wide, with the engine's handle and the one thread for JNI calls ([../../engine-android.md](../../engine-android.md#kotlin-side)).
 - **Process-scoped**, not ViewModel-scoped, so a photo keeps processing after the camera screen is gone. The native engine is created on first entry to RAW mode. The ViewModel uses it but never closes it.
-- When the engine is idle and the app is in the background (`onTrimMemory(UI_HIDDEN)`), it releases its Vulkan device and pools; it rebuilds them on the next RAW-mode entry. **Idle** means no recording, no queued or running GPU work, no camera image held, *and* no pool buffer lent to Kotlin: a hand-off image still being copied into the encoder, or a RAW buffer still being written by `StillDngWriter`. Kotlin returns each lent buffer with an explicit release call when it's done; the engine counts lent buffers, and teardown waits until the count is zero. Freeing a buffer Kotlin is still reading would crash the app in native code.
+- The engine frees its Vulkan device and pools when the app is out of sight and nothing uses them ([../../engine-android.md](../../engine-android.md#kotlin-side)). A recording must count as a user too, until its last frame is encoded.
 - Native → Kotlin callbacks are coarse only: photo finished (id, status, message, hand-off image), queue-state changes, recording events (started, stopped, error, frames dropped), and later one small statistics buffer per measured frame ([../app-ae-wb.md](../app-ae-wb.md#raw-mode)). The photo-finished callback fires only after the native worker has waited on the job's Vulkan fence, so the image is complete when Kotlin reads it.
 
 ### Background completion
 
 - **Owner.** `RawOutputCoordinator` is process-scoped, held next to the engine in `TenBitRecApplication`, with its own coroutine scope. It registers every accepted photo, receives the engine's photo-finished events, runs encoding, DNG writing and storage, keeps the count below, and finalizes a recording that is stopping. `RawCaptureController` hands work to it and only observes, so clearing the ViewModel cancels nothing.
-- **Photos.** `RawProcessingService` is a foreground service, driven by a Kotlin count of photos in flight from capture to saved file, not by the engine's GPU queue: encoding and DNG writing happen in Kotlin after the engine is done. The count goes up when a photo is registered and down only after the HEIC's `complete()` (and the DNG's, if saved) or the photo's failure. The service starts when the count leaves zero (always while the app is in the foreground, which Android allows) and stops when it returns to zero. Its notification shows how many photos are processing.
-- Service type: `mediaProcessing` on API 35+, `dataSync` on API 34 and lower, passed to `startForeground` as the one type for that API level.
-- **Time limit (API 35+).** Android limits how long this service type may run and then calls `Service.onTimeout`. The service stops itself at once and reports it. Photos still in flight keep processing while the process lives, and new photos are refused until the queue is empty.
-- Manifest: the service declares both types, and the app declares `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROCESSING` and `FOREGROUND_SERVICE_DATA_SYNC`. A missing type permission makes `startForeground` throw a `SecurityException` on API 34+. `POST_NOTIFICATIONS` (API 33+) only controls whether the notification is visible; the service runs either way.
-- Pressing Home or leaving the camera screen: queued photos finish. Swiping the app away from Recents: Android or the manufacturer may kill the process, and queued photos are lost.
+- **Photos** exist: the queue and its foreground service are in [../../raw-mode.md](../../raw-mode.md#photo-queue).
 - **Recording.** Leaving the foreground stops the recording and finalizes the file, as in the CameraX video mode. The service doesn't keep a recording running.
 
 ### Aspect and resolution controls

@@ -14,6 +14,7 @@ enum class ImageType : std::uint8_t {
     WorkingLinear, // scene-linear RGB, exposure-scaled
     DisplayLinear, // RGB in the output primaries, within range
     Display,       // R'G'B' with the output curve applied
+    Ycbcr,         // 4:2:0 Y'CbCr as the encoder takes it
 };
 
 enum class PassPrecision : std::uint8_t { Fp32, Fp16 };

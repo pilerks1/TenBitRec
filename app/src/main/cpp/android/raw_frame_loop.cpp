@@ -1,20 +1,23 @@
 #include "raw_frame_loop.h"
 
 #include <algorithm>
+#include <span>
 #include <utility>
+
+#include "core/contract/capture_set.h"
+#include "raw_unpacker.h"
 
 namespace tenbitrec::engine {
 
-Result<std::unique_ptr<RawFrameLoop>> RawFrameLoop::create(RawPacking packing, std::int32_t width,
-                                                           std::int32_t height, SensorProfile profile,
-                                                           Listener listener) {
-    std::unique_ptr<RawFrameLoop> loop(
-        new RawFrameLoop(packing, width, height, std::move(profile), std::move(listener)));
-    auto reader = CameraImageReader::create(packing, width, height, static_cast<std::int32_t>(kBuffers),
-                                            [raw = loop.get()] {
-                                                const std::scoped_lock lock(raw->mutex_);
-                                                raw->wake();
-                                            });
+Result<std::unique_ptr<RawFrameLoop>> RawFrameLoop::create(AndroidEngine& engine, RawPacking packing,
+                                                           std::int32_t width, std::int32_t height,
+                                                           SensorProfile profile) {
+    std::unique_ptr<RawFrameLoop> loop(new RawFrameLoop(engine, packing, width, height, std::move(profile)));
+    constexpr auto kMaxHeld = static_cast<std::int32_t>(kMaxWaiting + 1); // one more is being copied
+    auto reader = CameraImageReader::create(packing, width, height, kMaxHeld, [raw = loop.get()] {
+        const std::scoped_lock lock(raw->mutex_);
+        raw->wake();
+    });
     if (!reader) {
         return std::unexpected(reader.error());
     }
@@ -23,10 +26,9 @@ Result<std::unique_ptr<RawFrameLoop>> RawFrameLoop::create(RawPacking packing, s
     return loop;
 }
 
-RawFrameLoop::RawFrameLoop(RawPacking packing, std::int32_t width, std::int32_t height, SensorProfile profile,
-                           Listener listener)
-    : packing_(packing), width_(width), height_(height), profile_(std::move(profile)),
-      listener_(std::move(listener)), buffers_(kBuffers) {}
+RawFrameLoop::RawFrameLoop(AndroidEngine& engine, RawPacking packing, std::int32_t width, std::int32_t height,
+                           SensorProfile profile)
+    : engine_(engine), packing_(packing), width_(width), height_(height), profile_(std::move(profile)) {}
 
 RawFrameLoop::~RawFrameLoop() {
     end();
@@ -37,19 +39,30 @@ void RawFrameLoop::wake() {
     wake_.notify_one();
 }
 
-bool RawFrameLoop::reserve(std::int64_t photoId, std::chrono::milliseconds timeout) {
+Result<void> RawFrameLoop::reserve(std::int64_t photoId, std::chrono::milliseconds timeout,
+                                   const PhotoPlan& plan) {
+    const auto width = static_cast<std::size_t>(width_);
+    const auto height = static_cast<std::size_t>(height_);
+    Photo photo{.id = photoId, .deadline = Clock::now() + timeout, .plan = plan};
+    auto raw = engine_.engine().takeBuffer(rawBufferBytes(packing_, width, height));
+    if (!raw) {
+        return std::unexpected(raw.error());
+    }
+    photo.raw = std::make_shared<const PhotoBuffer>(std::move(*raw));
+    if (plan.wantsSensorPixels && packing_ != RawPacking::Unpacked) {
+        auto sensor = engine_.engine().takeBuffer(rawBufferBytes(RawPacking::Unpacked, width, height));
+        if (!sensor) {
+            return std::unexpected(sensor.error());
+        }
+        photo.sensor = std::make_shared<const PhotoBuffer>(std::move(*sensor));
+    }
     const std::scoped_lock lock(mutex_);
-    const auto buffer = std::ranges::find_if(buffers_, [](const Buffer& b) { return !b.photoId; });
-    if (ending_ || buffer == buffers_.end()) {
-        return false;
+    if (ending_ || photos_.size() >= kMaxWaiting) {
+        return fail(ErrorCode::OutOfMemory, "Too many photos are waiting for the camera");
     }
-    if (!buffer->pixels) {
-        buffer->pixels = std::make_unique_for_overwrite<std::byte[]>(bufferBytes());
-    }
-    photos_.push_back({.id = photoId, .deadline = Clock::now() + timeout, .result = {}, .failure = {}});
-    buffer->photoId = photoId;
+    photos_.push_back(std::move(photo));
     wake();
-    return true;
+    return {};
 }
 
 void RawFrameLoop::submitResult(FrameResult result) {
@@ -67,13 +80,6 @@ void RawFrameLoop::failPhoto(std::int64_t photoId) {
     if (photo != photos_.end()) {
         photo->failure = FrameStatus::CaptureFailed;
         wake();
-    }
-}
-
-void RawFrameLoop::releasePixels(std::int64_t photoId) {
-    const std::scoped_lock lock(mutex_);
-    if (Buffer* const buffer = bufferOf(photoId)) {
-        buffer->photoId.reset();
     }
 }
 
@@ -140,9 +146,9 @@ void RawFrameLoop::finishPhotos(std::unique_lock<std::mutex>& lock) {
             ++photo;
             continue;
         }
-        const Photo finished = std::move(*photo);
+        Photo finished = std::move(*photo);
         photos_.erase(photo);
-        finish(finished, std::move(image), lock);
+        finish(std::move(finished), std::move(image), lock);
         photo = photos_.begin(); // the list may have changed while it was unlocked
     }
     if (photos_.empty()) {
@@ -150,26 +156,54 @@ void RawFrameLoop::finishPhotos(std::unique_lock<std::mutex>& lock) {
     }
 }
 
-// Copies and reports without the lock. The photo is off the list, so nothing else touches its buffer.
-void RawFrameLoop::finish(const Photo& photo, std::optional<CameraImage> image,
-                          std::unique_lock<std::mutex>& lock) {
-    std::span<std::byte> pixels;
-    if (const Buffer* const buffer = bufferOf(photo.id)) {
-        pixels = {buffer->pixels.get(), bufferBytes()};
-    }
+// Copies and reports without the lock.
+void RawFrameLoop::finish(Photo photo, std::optional<CameraImage> image, std::unique_lock<std::mutex>& lock) {
     lock.unlock();
-    FrameStatus status = photo.failure.value_or(FrameStatus::Ready);
-    if (image) {
-        const bool copied = image->copyPixels(packing_, width_, height_, pixels);
-        status = copied ? FrameStatus::Ready : FrameStatus::ImageInvalid;
-        image.reset();
+    if (image && !image->copyRows(packing_, width_, height_, photo.raw->bytes())) {
+        photo.failure = FrameStatus::ImageInvalid;
     }
-    const bool isReady = status == FrameStatus::Ready;
-    if (!isReady) {
-        releasePixels(photo.id);
+    image.reset();
+    if (photo.failure) {
+        const auto id = photo.id;
+        const FrameStatus failure = *photo.failure;
+        photo = {}; // its memory is free again before Kotlin hears of it
+        reportFrame(id, failure, {});
+    } else {
+        handOn(std::move(photo));
     }
-    listener_(photo.id, status, isReady ? pixels : std::span<std::byte>{});
     lock.lock();
+}
+
+// Starts developing first, because the GPU can work while the DNG's pixels are unpacked.
+void RawFrameLoop::handOn(Photo photo) {
+    if (photo.plan.develop) {
+        CaptureSet set{.profile = profile_};
+        set.frames.push_back(
+            {.descriptor = std::move(photo.result->descriptor), .packing = packing_, .pixels = photo.raw});
+        engine_.engine().develop(std::move(set), *photo.plan.develop,
+                                 [&engine = engine_, id = photo.id](Result<DevelopedImage> image) {
+                                     reportDeveloped(engine, id, std::move(image));
+                                 });
+    }
+    LentPixels sensorPixels;
+    if (photo.plan.wantsSensorPixels) {
+        if (photo.sensor != nullptr) {
+            unpack(photo);
+        }
+        sensorPixels = engine_.lend(photo.sensor != nullptr ? photo.sensor : photo.raw);
+    }
+    reportFrame(photo.id, FrameStatus::Ready, sensorPixels);
+}
+
+// DngCreator takes 16-bit values only.
+void RawFrameLoop::unpack(const Photo& photo) const {
+    const auto columns = static_cast<std::size_t>(width_);
+    const std::size_t rowBytes = packedRowBytes(packing_, columns);
+    const auto* const packed = reinterpret_cast<const std::uint8_t*>(photo.raw->bytes().data());
+    auto* const pixels = reinterpret_cast<std::uint16_t*>(photo.sensor->bytes().data());
+    for (std::size_t row = 0; row < static_cast<std::size_t>(height_); ++row) {
+        unpackRow(packing_, {packed + row * rowBytes, rowBytes}, {pixels + row * columns, columns});
+    }
 }
 
 std::optional<CameraImage> RawFrameLoop::takeImage(std::int64_t timestamp) {
@@ -180,16 +214,6 @@ std::optional<CameraImage> RawFrameLoop::takeImage(std::int64_t timestamp) {
     std::optional<CameraImage> taken(std::move(*image));
     images_.erase(image);
     return taken;
-}
-
-RawFrameLoop::Buffer* RawFrameLoop::bufferOf(std::int64_t photoId) {
-    const auto buffer =
-        std::ranges::find_if(buffers_, [photoId](const Buffer& b) { return b.photoId == photoId; });
-    return buffer == buffers_.end() ? nullptr : &*buffer;
-}
-
-std::size_t RawFrameLoop::bufferBytes() const {
-    return static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * sizeof(std::uint16_t);
 }
 
 } // namespace tenbitrec::engine

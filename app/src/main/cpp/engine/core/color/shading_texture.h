@@ -18,8 +18,8 @@ struct ShadingTexture {
     std::array<float, 4> uvScaleBias{};               // scale x, scale y, bias x, bias y
 };
 
-// Without a shading map the texture is 1x1 and holds only the white balance.
+// Without a shading map, or without correctShading, the texture is 1x1 and holds only the white balance.
 Result<ShadingTexture> buildShadingTexture(const FrameDescriptor& frame, CfaPattern pattern,
-                                           const CameraNeutral& normalizedNeutral);
+                                           const CameraNeutral& normalizedNeutral, bool correctShading);
 
 } // namespace tenbitrec::engine

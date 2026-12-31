@@ -11,6 +11,7 @@ import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.data.telemetry.StatsManager
 import com.pilerks1.tenbitrec.data.telemetry.TelemetryCoordinator
 import com.pilerks1.tenbitrec.data.telemetry.TelemetryStore
+import com.pilerks1.tenbitrec.calibrationRepository
 import com.pilerks1.tenbitrec.compatibilityRepository
 import com.pilerks1.tenbitrec.errorReporter
 import com.pilerks1.tenbitrec.rawOutputCoordinator
@@ -38,7 +39,7 @@ internal fun createCameraViewModel(application: Application, cameraRuntime: Came
         presetManager = PresetManager(storageManager.presets, storageManager.preferences, reporter, defaultPreset()),
         cameraManager = CameraXSessionManager(application, telemetryCoordinator, controlCoordinator, reporter),
         rawManager = Camera2RawSessionManager(application, telemetryCoordinator, resultReader, controlCoordinator,
-            application.rawProcessingEngine, reporter),
+            application.rawProcessingEngine, application.calibrationRepository, reporter),
         cameraCatalog = CameraCatalog.get(application),
         recordingManager = CameraXRecordingManager(application, statsManager, storageManager.media, reporter),
         mediaStorage = storageManager.media,
@@ -46,6 +47,8 @@ internal fun createCameraViewModel(application: Application, cameraRuntime: Came
         controlCoordinator = controlCoordinator,
         cameraRuntime = cameraRuntime,
         compatibility = application.compatibilityRepository,
+        engine = application.rawProcessingEngine,
+        calibrations = application.calibrationRepository,
         reporter = reporter
     )
 }

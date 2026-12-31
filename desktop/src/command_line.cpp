@@ -1,5 +1,6 @@
 #include "command_line.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -31,6 +32,41 @@ std::optional<double> parseGrey(std::string_view text) {
     const bool valid = parsed.ec == std::errc() && parsed.ptr == text.data() + text.size() &&
                        grey >= DevelopRequest::kMinGreyPoint && grey <= DevelopRequest::kMaxGreyPoint;
     return valid ? std::optional(grey) : std::nullopt;
+}
+
+// The options for testing the engine. False when the value isn't one of theirs.
+bool parseTestOption(std::string_view argument, std::string_view value, BatchOptions& options) {
+    DevelopRequest& request = options.request;
+    if (argument == "--raw") {
+        constexpr std::array kPackings{RawPacking::Raw10, RawPacking::Raw12, RawPacking::Raw14,
+                                       RawPacking::Unpacked};
+        const auto packing = std::ranges::find(
+            kPackings, value, [](RawPacking p) { return std::to_string(std::to_underlying(p)); });
+        if (packing == kPackings.end()) {
+            return false;
+        }
+        options.packing = *packing;
+        return true;
+    }
+    if (argument == "--nv12") {
+        constexpr std::array<std::string_view, 3> kLocations{"left", "center", "top-left"};
+        const auto location = std::ranges::find(kLocations, value);
+        if (location == kLocations.end()) {
+            return false;
+        }
+        request.output = {.format = OutputFormat::Nv12,
+                          .chromaLocation = static_cast<ChromaLocation>(location - kLocations.begin())};
+        return true;
+    }
+    if (argument == "--skip" && value == "shading") {
+        request.correctLensShading = false;
+        return true;
+    }
+    if (argument == "--skip" && value == "highlights") {
+        request.clampHighlights = false;
+        return true;
+    }
+    return false;
 }
 
 std::optional<Options> parseOptions(std::span<char* const> arguments) {
@@ -65,7 +101,7 @@ std::optional<Options> parseOptions(std::span<char* const> arguments) {
                 options.source = ChosenFiles{.files = {path}};
             }
             sourceGiven = true;
-        } else {
+        } else if (!parseTestOption(argument, value, options.batch)) {
             return std::nullopt;
         }
     }
@@ -75,8 +111,8 @@ std::optional<Options> parseOptions(std::span<char* const> arguments) {
 // What the DNG's tags became, for checking a file that develops wrongly.
 void printPhoto(const DngPhoto& photo) {
     constexpr std::array<std::string_view, 4> kPatterns{"RGGB", "GRBG", "GBRG", "BGGR"};
-    const SensorProfile& profile = photo.capture.profile;
-    const FrameDescriptor& frame = photo.capture.frames.front().descriptor;
+    const SensorProfile& profile = photo.profile;
+    const FrameDescriptor& frame = photo.frame;
     std::println("  {}, {}x{} {}, crop {}x{} at {},{}", photo.camera, frame.width, frame.height,
                  kPatterns[std::to_underlying(profile.cfaPattern)], photo.crop.width, photo.crop.height,
                  photo.crop.x, photo.crop.y);
@@ -114,7 +150,9 @@ int runCommandLine(std::span<char* const> arguments) {
     if (!options) {
         std::println(stderr,
                      "Usage: harness.exe <DNG file or folder> [--out <folder>] [--grey <percent, {} to {}>]\n"
-                     "       harness.exe --phone <folder on the phone> [--out <folder>] [--grey <percent>]",
+                     "       harness.exe --phone <folder on the phone> [--out <folder>] [--grey <percent>]\n"
+                     "To test the engine: [--raw <10, 12, 14 or 16>] [--nv12 <left, center or top-left>]\n"
+                     "                    [--skip <shading or highlights>]",
                      DevelopRequest::kMinGreyPoint * 100.0, DevelopRequest::kMaxGreyPoint * 100.0);
         return 2;
     }

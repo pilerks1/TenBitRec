@@ -1,5 +1,7 @@
 #include "core/vulkan/compute_kernel.h"
 
+#include <algorithm>
+
 namespace tenbitrec::engine {
 
 Result<ComputeKernel> ComputeKernel::create(const Device& device, VkPipelineCache cache,
@@ -57,17 +59,37 @@ Result<void> ComputeKernel::createPipelines(const Device& device, VkPipelineCach
     }
     const ShaderModule shader(device.get(), moduleHandle);
 
-    for (std::uint32_t variant = 0; variant < description.variants; ++variant) {
-        const VkSpecializationMapEntry entry{.constantID = 0, .offset = 0, .size = sizeof(variant)};
-        const VkSpecializationInfo specialization{
-            .mapEntryCount = 1, .pMapEntries = &entry, .dataSize = sizeof(variant), .pData = &variant};
+    std::vector<VkSpecializationMapEntry> entries;
+    std::uint32_t variants = 1;
+    for (const std::uint32_t count : description.variantCounts) {
+        const auto id = static_cast<std::uint32_t>(entries.size());
+        entries.push_back({.constantID = id,
+                           .offset = id * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+                           .size = sizeof(std::uint32_t)});
+        variants *= count;
+    }
+    std::vector<std::uint32_t> values(entries.size());
+    pipelines_.resize(variants);
+    for (std::uint32_t variant = 0; variant < variants; ++variant) {
+        if (!description.wanted.empty() && !std::ranges::contains(description.wanted, variant)) {
+            continue;
+        }
+        std::uint32_t rest = variant;
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = rest % description.variantCounts[i];
+            rest /= description.variantCounts[i];
+        }
+        const VkSpecializationInfo specialization{.mapEntryCount = static_cast<std::uint32_t>(entries.size()),
+                                                  .pMapEntries = entries.data(),
+                                                  .dataSize = std::span(values).size_bytes(),
+                                                  .pData = values.data()};
         const VkComputePipelineCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
             .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                       .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                       .module = shader.get(),
                       .pName = "main",
-                      .pSpecializationInfo = description.variants > 1 ? &specialization : nullptr},
+                      .pSpecializationInfo = &specialization},
             .layout = pipelineLayout_.get()};
         VkPipeline pipeline = VK_NULL_HANDLE;
         if (const VkResult result =
@@ -75,7 +97,7 @@ Result<void> ComputeKernel::createPipelines(const Device& device, VkPipelineCach
             result != VK_SUCCESS) {
             return failVulkan(result, description.name);
         }
-        pipelines_.emplace_back(device.get(), pipeline);
+        pipelines_[variant] = Pipeline(device.get(), pipeline);
         device.setName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(pipeline), description.name);
     }
     return {};

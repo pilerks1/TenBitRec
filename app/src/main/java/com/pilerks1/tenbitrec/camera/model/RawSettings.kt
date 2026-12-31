@@ -107,13 +107,18 @@ data class RawCameraSettings(
     val previewDynamicRange: PreviewDynamicRange? = null
 )
 
-/** Fixed until the photo encoder exists. */
+/** The format and bit depth are fixed until another photo encoder path exists. */
 data class RawPhotoOutput(
     val format: String = "HEIC",
     val bitDepth: Int = 8,
-    val quality: Int = 95,
-    val saveDng: Boolean = true
-)
+    /** Null is the phone's own default for its encoder. */
+    val quality: Int? = null,
+    val saveDng: Boolean = false
+) {
+    companion object {
+        val QUALITY_RANGE = 1..100
+    }
+}
 
 /** Fixed until the video encoder exists. A null codec or empty bitrate means Auto. */
 data class RawVideoOutput(

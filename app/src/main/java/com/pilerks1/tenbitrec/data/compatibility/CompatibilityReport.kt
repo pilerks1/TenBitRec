@@ -1,6 +1,8 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
 import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
+import com.pilerks1.tenbitrec.camera.model.ChromaLocation
+import com.pilerks1.tenbitrec.camera.model.PhotoEncoding
 import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 
 enum class CompatibilityStatus(val label: String, val symbol: String) {
@@ -9,6 +11,10 @@ enum class CompatibilityStatus(val label: String, val symbol: String) {
     CAMERA2_FPS("Partially Supported", "✓"),
     UNSUPPORTED("Unsupported", "×"),
     CONDITIONAL("Conditional", "◐"),
+    /** A test on made-up buffers passed, but the camera's own may differ. */
+    LIKELY("Likely", "◐"),
+    /** A test passed, and nothing in the app uses it yet. */
+    POSSIBLE("Possible", "◐"),
     UNKNOWN("Unknown", "?"),
     NOT_REPORTED("Not Reported", "—")
 }
@@ -57,6 +63,9 @@ data class CompatibilityCombination(
     val stabilizationMode: StabilizationMode
 )
 
+/** Whether the phone's encoder writes this kind of photo correctly. Null [failure] means it does. */
+data class PhotoOutputCheck(val encoding: PhotoEncoding, val chromaLocation: ChromaLocation?, val failure: String?)
+
 data class CompatibilityReport(
     val environment: String,
     val cameraId: String,
@@ -67,5 +76,9 @@ data class CompatibilityReport(
     val colors: List<CompatibilityColor>,
     val cameraX: List<CompatibilityTable>,
     val camera2: List<CompatibilityTable>,
+    val raw: List<CompatibilityTable> = emptyList(),
+    val photoChecks: List<PhotoOutputCheck> = emptyList(),
+    val gpu: List<CompatibilityTable> = emptyList(),
+    val isRawSupported: Boolean = false,
     val combinations: List<CompatibilityCombination> = emptyList()
 )

@@ -1,6 +1,6 @@
 # Engine in the Android App
 
-Status: current. The app contains the engine and can describe the phone's GPU and build every shader on it, for the RAW tab of the compatibility screen. RAW mode uses the library's frame loop to receive photos, without Vulkan. Nothing develops them yet, and the CameraX video mode never loads the library. What comes next is in [plan/raw/design.md](plan/raw/design.md).
+Status: current. The app contains the engine and can describe the phone's GPU and build every shader on it, for the RAW tab of the compatibility screen. RAW mode starts it with each camera session, receives photos through its frame loop, and develops them. The CameraX video mode never loads the library. What comes next is in [plan/raw/design.md](plan/raw/design.md).
 
 This doc covers how Gradle builds the engine, how Kotlin reaches it, and how to debug it on the phone. The engine itself, and the rules for all native code, are in [engine.md](engine.md).
 
@@ -20,13 +20,18 @@ A normal app build builds the engine. Beyond the Android SDK it needs the NDK an
 
 | File in `cpp/android/` | Does |
 | --- | --- |
-| `jni_bridge.cpp` | `JNI_OnLoad`, and the two calls below |
-| `frame_loop_bridge.*` | The frame loop's calls, and its callback into Kotlin |
+| `jni_bridge.cpp` | `JNI_OnLoad`, and the two GPU calls below |
+| `engine_bridge.*` | Creates and ends the engine, and takes back the buffers it lent |
+| `android_engine.*` | The engine, and the photo buffers that Kotlin holds, each under a token |
+| `calibration_bridge.*` | Measures two frames for the [calibration](calibration.md), on the CPU |
+| `compatibility_bridge.*`, `hardware_buffer_import.*`, `photo_test.*` | The compatibility report's [tests](compatibility.md#tests): using a buffer on the GPU in place, and developing a made-up frame |
+| `frame_loop_bridge.*` | The frame loop's calls |
+| `photo_events.*` | The two callbacks into Kotlin: a photo's frame arrived, and its image is finished |
 | `jni_result.*` | The status values, and the guards that keep C++ exceptions out of Java |
-| `raw_frame_loop.*` | Pairs each photo's image with its result and copies the pixels |
-| `raw_unpacker.*` | Turns a row of RAW10, RAW12 or RAW14 into 16-bit values |
+| `raw_frame_loop.*` | Pairs each photo's image with its result, copies the pixels, and hands the photo to the engine |
+| `raw_unpacker.*` | Turns a row of RAW10, RAW12 or RAW14 into 16-bit values, for the DNG |
 | `camera_image_reader.*` | Owners of the `AImageReader` and its images |
-| `frame_contract_reader.*` | Reads Kotlin's packed sensor profile and capture results, and logs them in debug builds |
+| `frame_contract_reader.*` | Reads what Kotlin packs: engine settings, sensor profile, photo requests and capture results. Logs the profile and results in debug builds |
 | `description_packer.*` | Writes results into Kotlin's direct buffer: a version, then every field in declared order. A failed call writes its message instead |
 | `engine_log.cpp` | Sends `logMessage` to the Android log, tag `TenBitRecEngine` |
 
@@ -35,32 +40,35 @@ The two GPU calls:
 - **`describeDevice`** (`core/vulkan/device_description.*`) reads what the driver reports. It creates no logical device, so it also works on a GPU that misses the engine's baseline, and names the first missing part. `selectDevice` uses the same check. Its instance asks for the loader's highest Vulkan version, where the engine's own stays at 1.1, so that newer properties can be read. A value needing a Vulkan version or extension the driver lacks is left empty.
 - **`testPipelines`** (`core/pipeline_test.*`) creates a device, builds every pipeline without a pipeline cache, and releases everything.
 
-**One Vulkan instance at a time.** volk's function pointers are global, and a second instance replaces them. Neither call may run while an `Engine` exists.
+**One Vulkan instance at a time.** volk's function pointers are global, and a second instance replaces them. Neither call runs while an `Engine` exists: the GPU description is read before the first one is created and kept, and the shader test releases an idle engine first, or fails as busy.
 
 ## Frame loop
 
-One `RawFrameLoop` belongs to one RAW camera session. It has its own thread and no Vulkan.
+One `RawFrameLoop` belongs to one RAW camera session. It has its own thread and no Vulkan work of its own.
 
-- **Reserve first.** A photo takes one of two buffers before its request is submitted (about 25 MB each at 12 MP, allocated with the first photo that needs it and freed with the session). They are plain memory until the engine's own pool replaces them.
-- **Pairing** is by sensor timestamp, because images and results arrive separately and in either order. The pixels are copied once, unpacked to 16 bits and without row padding, and the camera gets its image back at once.
-- **Exactly one report per photo:** ready, failed by the camera, timed out, session ended, or a damaged image. An image that belongs to no waiting photo is closed.
-- **Lifetime.** The loop ends after the camera has closed, which fails every photo still missing a half. Its buffers stay until Kotlin has returned each one, so a DNG can still be written then.
-- **Contract.** `FrameContractCodec` packs the sensor profile once per session and one result per photo. `frame_contract_reader.cpp` reads the same order. A changed layout raises the version on both sides. The black levels and shading gains are in quad order, as the engine expects.
+- **Reserve first.** A photo takes its memory from the engine before its request is submitted. With it comes the photo's request: how to develop it, if at all, and whether a DNG or the calibration needs its pixels. Four photos may wait for the camera at once (`kMaxWaiting`, and `PAIRING_PLACES` in Kotlin). The reader holds two images more: one being copied, and one spare.
+- **Pairing** is by sensor timestamp, because images and results arrive separately and in either order. The rows are copied once, as the camera packs them and without row padding, and the camera gets its image back at once.
+- **Handing on.** The loop gives the photo to the engine itself. The shader reads the packed pixels. `DngCreator` takes only 16-bit values, so with a packed format and a DNG wanted, the loop also unpacks a copy for it. Without a DNG, nothing is unpacked on the CPU.
+- **Exactly one frame report per photo:** ready, failed by the camera, timed out, session ended, or a damaged image. A ready photo gets one more report, with the image or the reason there is none. An image that belongs to no waiting photo is closed.
+- **Lifetime.** The loop ends after the camera has closed, which fails every photo still missing a half. Photos it has handed on don't need it.
+- **Contract.** `FrameContractCodec` packs the sensor profile once per session, and one request and one result per photo. `frame_contract_reader.cpp` reads the same order. A changed layout raises the version on both sides. The black levels and shading gains are in quad order, as the engine expects.
 - **Lens shading.** The camera's map is always sent. `SENSOR_INFO_LENS_SHADING_APPLIED` is ignored, as in `DngCreator`: the S24 sets it, but the noise in its RAW shows no correction in the corners.
 
 ## Kotlin side
 
 In `camera/processing/`:
 
-- `NativeEngineLibrary` holds every `external fun` and the one method native code calls, `onPhotoFrame`, and loads the library. `proguard-rules.pro` keeps it, because native code finds it by name.
-- `RawFrameLoop` is Kotlin's side of the frame loop. It hands out each photo as a `RawFrame`, whose pixels are native memory until `close`. `RawProcessingEngine` creates it, and its calls run on that engine's thread.
+- `NativeEngineLibrary` holds every `external fun` and the two methods native code calls, and loads the library. `proguard-rules.pro` keeps it, because native code finds it by name.
+- `RawFrameLoop` is Kotlin's side of the frame loop. It hands out each photo as a `RawFrame`, with the DNG's pixels when they were asked for, and `awaitImage` for the developed one. Both are native memory until they are closed. `RawProcessingEngine` creates the loop, and its calls run on that engine's thread.
 - `RawProcessingEngine` makes every other call. It is process-wide, created by `TenBitRecApplication`, and runs every native call on its one thread. The first call loads the library. A native call that has started always finishes, even when its caller is cancelled. The GPU description is read once per process.
+  - `start` creates the Vulkan engine, for the RAW formats the camera has and every place an encoder can have for its color samples, because the session opens before the encoder's own is known. It stays until `releaseWhenIdle` or the shader test releases it, which needs every frame loop closed and every photo given back. `TenBitRecApplication` asks for the release when the app goes out of sight, so the GPU memory is free once the last photo is saved. The next RAW session starts the engine again. Its compiled shaders are kept in the app's code cache, which Android clears after an update.
+- `RawPhotoQueue` and `RawProcessingService` limit the photos in progress and keep the process alive for them ([raw-mode.md](raw-mode.md#photo-queue)).
 - `EngineStatus` has the native status values, plus two of its own: a phone whose main ABI isn't `arm64-v8a`, where loading isn't tried, and a failed load.
 - `GpuDescription` mirrors `device_description.h`, and `GpuDescriptionCodec` reads the buffer. A changed layout changes both sides and the version in the same change.
 
-**Failures.** A load or driver failure is reported as `ENGINE_UNAVAILABLE`, in the history only. A GPU or processor that can't run the engine is a result, not an error. A GPU driver that crashes takes the app down, which is why nothing calls it until the RAW tab opens. The frame loop doesn't touch the driver.
+**Failures.** A load or driver failure is reported as `ENGINE_UNAVAILABLE`; from the RAW tab, in the history only. A GPU or processor that can't run the engine is a result, not an error. A GPU driver that crashes takes the app down, which is why nothing calls it until RAW mode or the RAW tab opens.
 
-What the tab shows is in [app-structure.md](app-structure.md#compatibility-report).
+What the tab shows is in [compatibility.md](compatibility.md).
 
 ## Debugging on the phone
 

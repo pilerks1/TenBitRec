@@ -11,7 +11,7 @@ import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
 internal interface CameraRuntime {
     val usesCameraHardware: Boolean
 
-    /** Whether RAW mode's button and settings are shown. Release builds hide them until photos are developed. */
+    /** Whether RAW mode's button and settings are shown. */
     val offersRawMode: Boolean
 
     /** Returns an alternate initial state, or null to load normal persisted camera state. */

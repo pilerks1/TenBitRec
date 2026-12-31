@@ -1,6 +1,6 @@
 package com.pilerks1.tenbitrec.camera.processing
 
-/** [nativeValue] matches `Status` in jni_bridge.cpp; statuses without one come from Kotlin. */
+/** [nativeValue] matches `Status` in jni_result.h; statuses without one come from Kotlin. */
 enum class EngineStatus(val nativeValue: Int? = null) {
     OK(0),
     BUFFER_TOO_SMALL(1),
@@ -10,6 +10,7 @@ enum class EngineStatus(val nativeValue: Int? = null) {
     OUT_OF_MEMORY(5),
     DEVICE_LOST(6),
     INTERNAL(7),
+    BUSY,
     UNSUPPORTED_ABI,
     LOAD_FAILED;
 

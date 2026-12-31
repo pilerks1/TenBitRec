@@ -147,6 +147,8 @@ private val RawModeSupport.Unavailable.message: Int
         RawModeSupport.Unavailable.NOT_ARM64 -> R.string.ui_raw_needs_arm64
         RawModeSupport.Unavailable.NO_BACK_CAMERA -> R.string.ui_raw_needs_back_camera
         RawModeSupport.Unavailable.NO_RAW_STREAM -> R.string.ui_raw_needs_raw_stream
+        RawModeSupport.Unavailable.NO_PHOTO_ENCODER -> R.string.ui_raw_needs_photo_encoder
+        RawModeSupport.Unavailable.NO_GPU -> R.string.ui_raw_needs_gpu
     }
 
 /** Named after the mode it switches to, in the control rail's text style. Grayed, it still says why. */

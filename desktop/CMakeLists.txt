@@ -28,7 +28,9 @@ add_executable(engine_desktop
     src/photo_batch.cpp
     src/photo_processor.cpp
     src/png_writer.cpp
+    src/raw_packer.cpp
     src/renderdoc_capture.cpp
+    src/rgb_image.cpp
     src/windows_paths.cpp)
 set_target_properties(engine_desktop PROPERTIES
     OUTPUT_NAME harness

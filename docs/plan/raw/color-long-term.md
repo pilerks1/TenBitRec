@@ -84,6 +84,7 @@ These are decided algorithms pulled out of the minimal Day-1 (M1) baseline so Da
 
 ### Lens distortion & lateral chromatic aberration
 - Combined in **one linear-light warp/resample pass before `5.1`**: backward Brown–Conrady warp from optional `LENS_DISTORTION` (`[k1, k2, k3, p1, p2]`) and `LENS_INTRINSIC_CALIBRATION` (`[fx, fy, cx, cy, s]`), scaled from `PRE_CORRECTION_ACTIVE_ARRAY` to binned RAW coords and cropped to the valid inscribed rectangle (verify tags aren't zeroed on binned modes; OIS shifts `(cx, cy)`).
+- **Off by default.** `DngCreator` writes `LENS_DISTORTION` into the DNG as a `WarpRectilinear` opcode, so an editor may correct what the app's HEIC doesn't. On the S24 the HEIC has the same shape as Samsung's own photo (1,077 matched patches, median 1.6 pixels at 12 MP), and the correction makes the match worse (2.6). It moves pixels by up to about 12.
 - Android provides no RAW CA tag; leave slots for optional per-channel radial `R`/`B` offsets in the same single sample (per-device profile or auto-CA).
 
 ### Additional single-frame quality upgrades

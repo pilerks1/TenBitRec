@@ -1,6 +1,6 @@
 # RAW Mode: Color Output
 
-Status: planned, not implemented. Nothing in this doc exists in code yet.
+Status: planned, not implemented. The engine's 8-bit full-range BT.709 output exists, with all three chroma locations ([../../engine.md](../../engine.md#passes)). The rest doesn't exist in code yet.
 
 The last color step, for photos and video: from the finished R'G'B' of [color.md](color.md) to the encoder's Y'CbCr, with its range, chroma location, dither and color tags. It is Stage `6.1` of the pipeline. How the image then reaches the encoder is in [encoding.md](encoding.md), and photo files are in [photo-output.md](photo-output.md).
 
@@ -8,7 +8,7 @@ The last color step, for photos and video: from the finished R'G'B' of [color.md
 
 The engine converts the finished R'G'B' to Y'CbCr itself and declares the result's primaries, transfer (the curve's encoding), matrix and range. The encoder writes these as the HEIC's `colr` (nclx) tags, so the color description is the engine's responsibility and the tags are the encoder's.
 
-**HEIC/HEVC tagging is the largest platform dependency.** Android's AOSP `MPEG4Writer` gates HEIF `colr` writing on the `camera_heif_gainmap` flag and valid color aspects, and the public SDK exposes no dedicated HEIC Main10 profile constant, Apple Log transfer constant, or chroma-location setter. Output validation must inspect the actual encoded container/bitstream bytes (not only `MediaExtractor`) — see [compatibility-encoders.md](compatibility-encoders.md#output-validation).
+**HEIC/HEVC tagging is the largest platform dependency.** Android's `MediaMuxer` can leave out the HEIF `colr` tag, so the app adds a missing one itself ([../../raw-mode.md](../../raw-mode.md#heic-writer)). The public SDK exposes no dedicated HEIC Main10 profile constant, Apple Log transfer constant, or chroma-location setter. Output validation must inspect the actual encoded container/bitstream bytes (not only `MediaExtractor`) — see [compatibility-encoders.md](compatibility-encoders.md#output-validation).
 
 - **Range (interoperability policy per container):** **full (PC) range** for **HEIC still photos** (`COLOR_RANGE_FULL`), **limited (TV) range** for **video** (`COLOR_RANGE_LIMITED`) — chosen policy rather than a hard container requirement, explicitly declared in `DevelopRequest` ([frame-contract.md](frame-contract.md#developrequest-per-photo-or-per-recording)) and verified by the round-trip probe before selecting any fallback.
 - **Chroma siting and filter:** the **effective chroma location probed from the encoded stream** drives the engine's output filter so filter and bitstream never disagree (otherwise colored edges shift by 0.5 luma pixel vertically). Per ITU-T H.265, a **probed** HEVC stream that omits `chroma_sample_loc_type` defaults to **Type 0 (left)**. An **unprobed** encoder is not the same as a probed one that omits the field: nothing is assumed for it. The filters are under [Chroma subsampling](#quantization-dither-and-ycbcr-420).
@@ -53,7 +53,3 @@ A 10-bit image tagged SDR looks the same as an 8-bit one, with finer steps (less
     - **Type 2 (top-left)** — `(2x, 2y)`: separable `[1, 2, 1]/4` in both axes (BT.2020 / BT.2100 UHD HDR default).
     - **Unsupported location:** mark that output combination unavailable.
     - **Note:** Type 0 and Type 2 multi-tap filters widen the pass halo / tile boundary neighborhood in both photo tiles and the fused video shader.
-
-## To be specified
-
-- Fallback container/muxer path if `MediaMuxer` drops HEIF `colr` tags.

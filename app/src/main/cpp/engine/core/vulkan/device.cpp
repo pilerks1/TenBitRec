@@ -1,16 +1,34 @@
 #include "core/vulkan/device.h"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include "core/vulkan/device_selection.h"
 
 namespace tenbitrec::engine {
 
-Result<Device> Device::create(VkInstance instance) {
+namespace {
+
+std::vector<const char*> availableOf(VkPhysicalDevice device, std::span<const char* const> wanted) {
+    const auto extensions = deviceExtensions(device);
+    std::vector<const char*> available;
+    std::ranges::copy_if(wanted, std::back_inserter(available),
+                         [&](const char* name) { return hasExtension(extensions, name); });
+    return available;
+}
+
+} // namespace
+
+Result<Device> Device::create(VkInstance instance, std::span<const char* const> optionalExtensions) {
     const auto selected = selectDevice(instance);
     if (!selected) {
         return std::unexpected(selected.error());
     }
+
+    const auto optional = availableOf(selected->physicalDevice, optionalExtensions);
+    std::vector<const char*> extensions(selected->extensions.begin(), selected->extensions.end());
+    extensions.insert(extensions.end(), optional.begin(), optional.end());
 
     // Only the baseline is enabled, so a shader that needs more fails validation on the PC too.
     BaselineFeatures enabled;
@@ -27,8 +45,8 @@ Result<Device> Device::create(VkInstance instance) {
                                         .queueCreateInfoCount = 1,
                                         .pQueueCreateInfos = &queueInfo,
                                         .enabledExtensionCount =
-                                            static_cast<std::uint32_t>(selected->extensions.size()),
-                                        .ppEnabledExtensionNames = selected->extensions.data()};
+                                            static_cast<std::uint32_t>(extensions.size()),
+                                        .ppEnabledExtensionNames = extensions.data()};
 
     Device device;
     if (const VkResult result =
@@ -37,15 +55,15 @@ Result<Device> Device::create(VkInstance instance) {
         return failVulkan(result, "creating the Vulkan device");
     }
     volkLoadDevice(device.device_);
+    device.physicalDevice_ = selected->physicalDevice;
+    device.optional_ = optional;
     device.queueFamily_ = selected->queueFamily;
     vkGetDeviceQueue(device.device_, device.queueFamily_, 0, &device.queue_);
     vkGetPhysicalDeviceProperties(selected->physicalDevice, &device.properties_);
 
     const VmaVulkanFunctions functions{.vkGetInstanceProcAddr = vkGetInstanceProcAddr,
                                        .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
-    // The worker thread is the only user, so VMA needs no locks.
-    const VmaAllocatorCreateInfo allocatorInfo{.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT,
-                                               .physicalDevice = selected->physicalDevice,
+    const VmaAllocatorCreateInfo allocatorInfo{.physicalDevice = selected->physicalDevice,
                                                .device = device.device_,
                                                .pVulkanFunctions = &functions,
                                                .instance = instance,
@@ -58,17 +76,24 @@ Result<Device> Device::create(VkInstance instance) {
 }
 
 Device::Device(Device&& other) noexcept
-    : device_(std::exchange(other.device_, VK_NULL_HANDLE)), queue_(other.queue_),
-      queueFamily_(other.queueFamily_), allocator_(std::exchange(other.allocator_, VK_NULL_HANDLE)),
-      properties_(other.properties_) {}
+    : device_(std::exchange(other.device_, VK_NULL_HANDLE)), physicalDevice_(other.physicalDevice_),
+      optional_(std::move(other.optional_)), queue_(other.queue_), queueFamily_(other.queueFamily_),
+      allocator_(std::exchange(other.allocator_, VK_NULL_HANDLE)), properties_(other.properties_) {}
 
 Device& Device::operator=(Device&& other) noexcept {
     std::swap(device_, other.device_);
+    std::swap(physicalDevice_, other.physicalDevice_);
+    std::swap(optional_, other.optional_);
     std::swap(queue_, other.queue_);
     std::swap(queueFamily_, other.queueFamily_);
     std::swap(allocator_, other.allocator_);
     std::swap(properties_, other.properties_);
     return *this;
+}
+
+bool Device::hasOptional(std::string_view extension) const {
+    return std::ranges::contains(optional_, extension,
+                                 [](const char* name) { return std::string_view(name); });
 }
 
 Device::~Device() {

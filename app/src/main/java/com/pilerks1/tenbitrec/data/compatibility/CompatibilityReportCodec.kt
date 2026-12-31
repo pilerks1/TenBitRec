@@ -1,5 +1,7 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
+import com.pilerks1.tenbitrec.camera.model.ChromaLocation
+import com.pilerks1.tenbitrec.camera.model.PhotoEncoding
 import com.pilerks1.tenbitrec.camera.model.StabilizationMode
 import com.pilerks1.tenbitrec.camera.model.fromStorageId
 import com.pilerks1.tenbitrec.data.storage.nullable
@@ -26,6 +28,14 @@ internal object CompatibilityReportCodec {
         } }))
         put("cameraX", tables(report.cameraX))
         put("camera2", tables(report.camera2))
+        put("raw", tables(report.raw))
+        put("gpu", tables(report.gpu))
+        put("isRawSupported", report.isRawSupported)
+        put("photoChecks", JSONArray(report.photoChecks.map { check -> JSONObject().apply {
+            put("encoding", check.encoding.storageId)
+            putNullable("chromaLocation", check.chromaLocation?.code)
+            putNullable("failure", check.failure)
+        } }))
         put("combinations", JSONArray(report.combinations.map { result -> JSONObject().apply {
             val config = result.configuration
             put("configuration", JSONObject().apply {
@@ -51,6 +61,10 @@ internal object CompatibilityReportCodec {
             },
             cameraX = readTables(root.getJSONArray("cameraX")),
             camera2 = readTables(root.getJSONArray("camera2")),
+            raw = readTables(root.getJSONArray("raw")),
+            photoChecks = root.getJSONArray("photoChecks").objects().mapNotNull(::readPhotoCheck),
+            gpu = readTables(root.getJSONArray("gpu")),
+            isRawSupported = root.getBoolean("isRawSupported"),
             combinations = root.getJSONArray("combinations").objects().map { item ->
                 val config = item.getJSONObject("configuration")
                 CompatibilityCombination(
@@ -67,6 +81,13 @@ internal object CompatibilityReportCodec {
                 )
             }
         )
+    }
+
+    private fun readPhotoCheck(item: JSONObject): PhotoOutputCheck? {
+        val encoding = fromStorageId<PhotoEncoding>(item.getString("encoding")) ?: return null
+        val location = item.nullable("chromaLocation", JSONObject::getInt)
+        return PhotoOutputCheck(encoding, ChromaLocation.entries.firstOrNull { it.code == location },
+            item.nullable("failure", JSONObject::getString))
     }
 
     private fun tables(tables: List<CompatibilityTable>) = JSONArray(tables.map { table -> JSONObject().apply {

@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "core/color/matrix3.h"
+#include "core/contract/image_rect.h"
 
 namespace tenbitrec::engine {
 
@@ -30,12 +32,20 @@ struct IlluminantCalibration {
     Matrix3 cameraCalibration = Matrix3::identity();
 };
 
+// The levels the sensor is specified with. A frame's own can differ, because black drifts with heat and gain.
+struct SensorLevels {
+    std::array<float, 4> black{}; // quad order
+    float white = 0.0F;
+};
+
 // What stays the same for every frame of one camera and sensor mode.
 struct SensorProfile {
     CfaPattern cfaPattern = CfaPattern::Rggb;
     IlluminantCalibration calibration1;
     std::optional<IlluminantCalibration> calibration2;
     Vector3 analogBalance{1.0, 1.0, 1.0};
+    std::optional<SensorLevels> staticLevels;
+    std::vector<ImageRect> opticalBlack; // photosites that see no light. For passes that don't exist yet
 };
 
 } // namespace tenbitrec::engine

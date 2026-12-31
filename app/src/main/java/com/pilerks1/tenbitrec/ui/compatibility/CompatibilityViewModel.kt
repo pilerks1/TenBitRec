@@ -1,20 +1,27 @@
 package com.pilerks1.tenbitrec.ui.compatibility
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pilerks1.tenbitrec.calibrationRepository
 import com.pilerks1.tenbitrec.compatibilityRepository
+import com.pilerks1.tenbitrec.data.compatibility.CameraDump
+import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
+import com.pilerks1.tenbitrec.errorReporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Starts report loads for the compatibility screen; the shared repository owns the state. */
 class CompatibilityViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = application.compatibilityRepository
     val state = repository.state
-    val engineState = repository.engineState
+    val calibrations = application.calibrationRepository.state
     private var initialized = false
     private var job: Job? = null
-    private var engineJob: Job? = null
 
     fun initialize() {
         if (initialized) return
@@ -25,13 +32,19 @@ class CompatibilityViewModel(application: Application) : AndroidViewModel(applic
     fun retry() = start(refresh = false)
     fun refresh() = start(refresh = true)
 
-    /** Called when the RAW tab opens, so a GPU driver problem can't affect the other tabs. */
-    fun loadEngine() = startEngine(refresh = false)
-    fun refreshEngine() = startEngine(refresh = true)
-
-    private fun startEngine(refresh: Boolean) {
-        if (engineJob?.isActive == true) return
-        engineJob = viewModelScope.launch { repository.loadEngine(refresh) }
+    /** Writes everything Android says about the cameras to the file the user chose. */
+    fun export(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val application = getApplication<Application>()
+                    checkNotNull(application.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { CameraDump(application).writeTo(it) }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                getApplication<Application>().errorReporter.report(IssueCode.CAMERA_DUMP, "exportCameraDump", error)
+            }
+        }
     }
 
     private fun start(refresh: Boolean) {

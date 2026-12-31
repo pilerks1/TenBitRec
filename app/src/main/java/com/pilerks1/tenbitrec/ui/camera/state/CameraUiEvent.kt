@@ -75,6 +75,11 @@ sealed interface CameraUiEvent {
     // RAW mode Event
     data class SetRawSettings(val settings: RawSettings) : SettingsEvent
 
+    // Calibration Events
+    data object OpenCalibration : BlockedWhileRecording
+    data object ContinueCalibration : BlockedWhileRecording
+    data object CloseCalibration : CameraUiEvent
+
     // Compatibility Event
     data class SetCompatibilityFilter(val enabled: Boolean) : SettingsEvent
 

@@ -4,13 +4,13 @@ import android.content.Context
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureResult
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
 import android.view.Surface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.pilerks1.tenbitrec.camera.camera2.CameraCapabilitiesReader
 import com.pilerks1.tenbitrec.camera.camera2.CameraCatalog
 import com.pilerks1.tenbitrec.camera.camera2.CameraFrameMetadata
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
@@ -24,12 +24,13 @@ import com.pilerks1.tenbitrec.camera.control.CameraControlCoordinator
 import com.pilerks1.tenbitrec.camera.control.CameraSessionManager
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.RawCaptureConfiguration
-import com.pilerks1.tenbitrec.camera.model.RawControlLimits
 import com.pilerks1.tenbitrec.camera.model.RawFormat
 import com.pilerks1.tenbitrec.camera.processing.EngineResult
 import com.pilerks1.tenbitrec.camera.processing.RawFrame
 import com.pilerks1.tenbitrec.camera.processing.RawFrameLoop
+import com.pilerks1.tenbitrec.camera.processing.RawPhotoRequest
 import com.pilerks1.tenbitrec.camera.processing.RawProcessingEngine
+import com.pilerks1.tenbitrec.data.calibration.CalibrationRepository
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import com.pilerks1.tenbitrec.data.telemetry.TelemetryCoordinator
@@ -65,9 +66,11 @@ class Camera2RawSessionManager(
     private val results: CameraResultReader,
     private val controls: CameraControlCoordinator,
     private val engine: RawProcessingEngine,
+    private val calibrations: CalibrationRepository,
     private val reporter: ErrorReporter
 ) : CameraSessionManager {
-    private data class Activation(val framingRange: () -> Range<Int>?, val onReady: () -> Unit)
+    private data class Activation(val framingRange: () -> Range<Int>?, val onReady: () -> Unit, val onEngineFailed: () -> Unit)
+    private class EngineFailedException(message: String) : Exception(message)
     private data class Inputs(
         val activation: Activation? = null,
         val isStarted: Boolean = false,
@@ -80,7 +83,7 @@ class Camera2RawSessionManager(
         val frames: RawFrameLoop,
         val camera: OpenedCamera
     )
-    private class OpenedCamera(val metadata: CameraMetadata, val stream: RawStreamCapabilities, val limits: RawControlLimits?)
+    private class OpenedCamera(val metadata: CameraMetadata, val stream: RawStreamCapabilities)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraManager = context.getSystemService(CameraManager::class.java)
@@ -113,10 +116,13 @@ class Camera2RawSessionManager(
         scope.launch { inputs.collectLatest(::holdCamera) }
     }
 
-    /** [onReady] runs on the main thread each time a session starts, with [isReady] already true. */
-    fun activate(lifecycle: Lifecycle, framingRange: () -> Range<Int>?, onReady: () -> Unit) {
+    /**
+     * [onReady] runs on the main thread each time a session starts, with [isReady] already true.
+     * [onEngineFailed] means that RAW mode can't run on this phone; the camera stays closed.
+     */
+    fun activate(lifecycle: Lifecycle, framingRange: () -> Range<Int>?, onReady: () -> Unit, onEngineFailed: () -> Unit) {
         clearOwner()
-        inputs.update { it.copy(activation = Activation(framingRange, onReady)) }
+        inputs.update { it.copy(activation = Activation(framingRange, onReady, onEngineFailed)) }
         this.lifecycle = lifecycle
         lifecycle.addObserver(lifecycleObserver)
     }
@@ -150,20 +156,30 @@ class Camera2RawSessionManager(
      * Takes one photo with the settings on screen. Throws when it can't be taken. Not cancellable: call it
      * from a scope that outlives the camera.
      */
-    suspend fun capturePhoto(): RawFrame {
+    suspend fun capturePhoto(request: RawPhotoRequest): RawFrame = capture(request, controls::capturePhoto)
+
+    /** One frame for the calibration, with its sensor pixels and without an image. As [capturePhoto] otherwise. */
+    suspend fun captureFixed(iso: Int, shutterNanos: Long): RawFrame =
+        capture(RawPhotoRequest(develop = null, wantsSensorPixels = true)) { controls.captureFixed(it, iso, shutterNanos) }
+
+    private suspend fun capture(request: RawPhotoRequest, submit: suspend (Long) -> Unit): RawFrame {
         val current = active ?: throw CameraRequestSupersededException()
         val slowest = current.camera.metadata[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE]?.upper ?: 0L
         val photoId = current.frames.reserve(
+            request = request,
             orientationDegrees = uprightDegrees(current.camera.stream.sensorOrientation, displayRotation),
             timeoutMillis = PHOTO_TIMEOUT_MS + 2 * slowest / 1_000_000
         )
         try {
-            controls.capturePhoto(photoId)
+            submit(photoId)
         } catch (error: Exception) {
             current.frames.fail(photoId, error)
         }
         return current.frames.await(photoId)
     }
+
+    /** Whether the light flickers, and how fast, as the preview's last frame saw it (STATISTICS_SCENE_FLICKER). */
+    fun sceneFlicker(): Int? = results.latest.value?.get(CaptureResult.STATISTICS_SCENE_FLICKER)
 
     override suspend fun deactivate(): Boolean {
         clearOwner()
@@ -187,6 +203,11 @@ class Camera2RawSessionManager(
         var isReported = false
         while (true) {
             val wasReady = runSession(activation, surface, inputs.configuration) { failure, code ->
+                if (failure is EngineFailedException) {
+                    reporter.report(IssueCode.ENGINE_UNAVAILABLE, "startEngine", failure)
+                    activation.onEngineFailed()
+                    awaitCancellation()
+                }
                 if (!isReported) reporter.report(code, "rawSession", failure,
                     cause = (failure as? CameraLostException)?.issueCause)
                 isReported = true
@@ -226,7 +247,7 @@ class Camera2RawSessionManager(
                 _previewRanges.value = ranges
                 requests to factory.create(device, ranges.getValue(configuration.previewRange?.takeIf { it in ranges } ?: PreviewDynamicRange.SDR))
             }
-            attach(session, requests, loop, OpenedCamera(metadata, stream, CameraCapabilitiesReader.extractRawCapabilities(metadata, stream).raw))
+            attach(session, requests, loop, OpenedCamera(metadata, stream))
             isStarted = true
             activation.onReady()
             failure = connection.awaitLoss()
@@ -252,15 +273,20 @@ class Camera2RawSessionManager(
         return isStarted
     }
 
-    private suspend fun createFrameLoop(metadata: CameraMetadata, stream: RawStreamCapabilities): RawFrameLoop =
-        when (val result = engine.createFrameLoop(metadata, stream.format, stream.rawSize)) {
-            is EngineResult.Success -> result.value
-            is EngineResult.Failure -> error("${result.status}: ${result.message}")
+    private suspend fun createFrameLoop(metadata: CameraMetadata, stream: RawStreamCapabilities): RawFrameLoop {
+        calibrations.load()
+        // Every format the camera has, so that choosing another doesn't compile shaders again.
+        val formats = RawFormat.entries.filter { RawStreamCapabilities.read(metadata, it) != null }
+        (engine.start(metadata, formats) as? EngineResult.Failure)?.let { throw EngineFailedException("${it.status}: ${it.message}") }
+        return when (val loop = engine.createFrameLoop(metadata, stream.format, stream.rawSize) { calibrations.state.value[stream.format] }) {
+            is EngineResult.Success -> loop.value
+            is EngineResult.Failure -> error("${loop.status}: ${loop.message}")
         }
+    }
 
     private fun attach(session: CameraCaptureSession, requests: RawRequestBuilder, frames: RawFrameLoop, camera: OpenedCamera) {
         val generation = telemetryCoordinator.beginCameraGeneration()
-        val callback = RawCaptureCallback(frames, camera.limits) { result ->
+        val callback = RawCaptureCallback(frames) { result ->
             telemetryCoordinator.acceptFrame(CameraFrameMetadata(generation, result))
         }
         val backend = Camera2RequestBackend(generation, session, requests, callback, results, cameraDispatcher, controls::isCurrent)

@@ -36,7 +36,7 @@ The stage graph, matching [color.md](color.md). Later passes drop into their slo
 
 | Stage | From → to | State |
 | --- | --- | --- |
-| `1.1` Normalize | RAW → mosaic | Exists for 16-bit RAW; packed formats later |
+| `1.1` Normalize | RAW → mosaic | Exists |
 | `1.2` Hot/dead pixels | Mosaic → mosaic | Later |
 | `1.3` Saturation mask | Mosaic → mosaic + auxiliary mask | Later (consumed by `1.4`/`1.8` diffusion) |
 | `1.4` Raw denoise *(pre-LSC/WB)* | Mosaic + mask → mosaic | Later |
@@ -49,7 +49,7 @@ The stage graph, matching [color.md](color.md). Later passes drop into their slo
 | `4.1` Gamut / DRT | Working linear → display linear | Neg. pull-in + hard clip exist |
 | `5.1` Curve | Display linear → display `R′G′B′` | BT.709 exists |
 | Resample ([later](frame-contract.md#resample-later); prefer linear light before curve) | Working linear or display → resampled size | Later |
-| `6.1` Output stage ([engine.md](engine.md#output-the-hand-off-image); halo includes chroma taps) | Display `R′G′B′` → encoder format | M5+ |
+| `6.1` Output stage ([engine.md](engine.md#output-the-hand-off-image); halo includes chroma taps) | Display `R′G′B′` → encoder format | NV12 exists; P010 with [10-bit photos](photo-output.md#10-bit-heic-tiled-hevc-later) |
 
 A pass can go anywhere its types fit, and one pass may replace several stages by taking the first one's input type and returning the last one's output type.
 

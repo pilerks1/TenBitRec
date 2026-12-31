@@ -17,7 +17,8 @@ add_library(vulkan_headers INTERFACE)
 if(NOT ANDROID)
     target_include_directories(vulkan_headers SYSTEM INTERFACE "${ENGINE_VULKAN_SDK}/Include")
 endif()
-target_compile_definitions(vulkan_headers INTERFACE VK_NO_PROTOTYPES)
+target_compile_definitions(vulkan_headers INTERFACE VK_NO_PROTOTYPES
+    $<$<BOOL:${ANDROID}>:VK_USE_PLATFORM_ANDROID_KHR>)
 
 engine_fetch(volk zeux/volk 14a0f437cd0991f7615044b0664d2fc297e95363) # vulkan-sdk-1.4.370.0
 add_library(volk STATIC "${volk_SOURCE_DIR}/volk.c")

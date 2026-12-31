@@ -1,21 +1,20 @@
 package com.pilerks1.tenbitrec.camera.processing
 
-import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.TotalCaptureResult
 import android.util.Size
 import android.view.Surface
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
+import com.pilerks1.tenbitrec.data.calibration.SensorCalibration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** How a photo's frame ended. [nativeValue] matches `FrameStatus` in raw_frame_loop.h. */
+/** How a photo's frame ended. [nativeValue] matches `FrameStatus` in photo_events.h. */
 enum class RawFrameStatus(val nativeValue: Int) {
     READY(0),
     CAPTURE_FAILED(1),
@@ -31,36 +30,27 @@ enum class RawFrameStatus(val nativeValue: Int) {
 class RawFrameLostException(val status: RawFrameStatus, cause: Throwable? = null) : Exception("RAW frame lost: $status", cause)
 
 /**
- * One captured RAW frame. [pixels] is native memory: 16 bits each, without row padding, and valid only until
- * [close], which must follow. [orientationDegrees] turns the image upright, clockwise.
- */
-class RawFrame internal constructor(
-    val pixels: ByteBuffer,
-    val size: Size,
-    val result: TotalCaptureResult,
-    val characteristics: CameraCharacteristics,
-    val orientationDegrees: Int,
-    /** What belongs on top of the sensor's gain; 1 is none. */
-    val digitalGain: Float,
-    private val release: () -> Unit
-) : AutoCloseable {
-    override fun close() = release()
-}
-
-/**
  * Kotlin's side of one camera session's native frame loop, whose [surface] is the session's RAW output. Every
- * reserved photo ends exactly once, as a frame or a [RawFrameLostException]. The native loop is freed once it
- * is closed and every frame has been returned.
+ * reserved photo ends exactly once, as a frame or a [RawFrameLostException]. A frame stays valid after the
+ * loop is closed.
  */
 class RawFrameLoop internal constructor(
     private val handle: Long,
     private val metadata: CameraMetadata,
     private val size: Size,
+    private val calibration: () -> SensorCalibration?,
+    private val engine: RawProcessingEngine,
     private val engineDispatcher: CoroutineDispatcher
 ) {
-    private class Photo(val orientationDegrees: Int, val pixels: CompletableDeferred<ByteBuffer>) {
+    private class Photo(
+        val orientationDegrees: Int,
+        val alignment: Size,
+        /** Null when no image was asked for. */
+        val image: CompletableDeferred<DevelopedPhoto>?
+    ) {
+        val pixels = CompletableDeferred<LentBuffer?>()
         @Volatile var result: TotalCaptureResult? = null
-        @Volatile var digitalGain = 1f
+        @Volatile var correction: FrameCorrection? = null
         @Volatile var failure: Throwable? = null
     }
 
@@ -68,28 +58,28 @@ class RawFrameLoop internal constructor(
     // Orders the calls that no caller waits for.
     private val scope = CoroutineScope(engineDispatcher)
     private val photos = ConcurrentHashMap<Long, Photo>()
-
-    // Used only on the engine's thread.
-    private var unreturned = 0
-    private var isClosed = false
-    private var isDestroyed = false
+    private var isDestroyed = false // used only on the engine's thread
 
     /**
-     * Takes a buffer for one photo, before its request is submitted, and returns the photo's id. The caller
+     * Takes the memory for one photo, before its request is submitted, and returns the photo's id. The caller
      * must then call [await], and must not be cancelled before it.
      */
-    suspend fun reserve(orientationDegrees: Int, timeoutMillis: Long): Long = withContext(engineDispatcher) {
-        if (isClosed) throw RawFrameLostException(RawFrameStatus.SESSION_ENDED)
+    suspend fun reserve(request: RawPhotoRequest, orientationDegrees: Int, timeoutMillis: Long): Long = withContext(engineDispatcher) {
+        if (isDestroyed) throw RawFrameLostException(RawFrameStatus.SESSION_ENDED)
         val id = nextPhotoId.getAndIncrement()
-        val pixels = CompletableDeferred<ByteBuffer>()
-        NativeEngineLibrary.waitingPhotos[id] = pixels
-        val status = EngineStatus.of(NativeEngineLibrary.reservePhoto(handle, id, timeoutMillis))
+        val photo = Photo(orientationDegrees, request.develop?.alignment ?: Size(2, 2),
+            request.develop?.let { CompletableDeferred<DevelopedPhoto>() })
+        NativeEngineLibrary.waitingFrames[id] = photo.pixels
+        photo.image?.let { image -> NativeEngineLibrary.waitingImages[id] = { image.finish(it) } }
+        val packed = FrameContractCodec.encodeRequest(request)
+        val status = EngineStatus.of(NativeEngineLibrary.reservePhoto(handle, id, timeoutMillis, packed, packed.position()))
         if (status != EngineStatus.OK) {
-            NativeEngineLibrary.waitingPhotos.remove(id)
-            throw IllegalStateException("No room for a photo: $status")
+            NativeEngineLibrary.waitingFrames.remove(id)
+            NativeEngineLibrary.waitingImages.remove(id)
+            throw RawDevelopException(status, "No room for a photo: $status")
         }
-        photos[id] = Photo(orientationDegrees, pixels)
-        unreturned++
+        photos[id] = photo
+        engine.addUser()
         id
     }
 
@@ -97,23 +87,27 @@ class RawFrameLoop internal constructor(
         val photo = photos.getValue(id)
         try {
             val pixels = photo.pixels.await()
-            return RawFrame(pixels, size, checkNotNull(photo.result), metadata.characteristics,
-                photo.orientationDegrees, photo.digitalGain) { giveBack(id) }
+            val result = checkNotNull(photo.result)
+            return RawFrame(pixels?.pixels, photo.image, size, result, metadata.characteristics, photo.orientationDegrees,
+                checkNotNull(photo.correction), RawLevels.reported(result, metadata)) { giveBack(photo, pixels) }
         } catch (error: Exception) {
-            giveBack(id)
+            // Without a frame, nothing was lent and nothing will be developed.
+            NativeEngineLibrary.waitingImages.remove(id)
+            scope.launch { engine.removeUser() }
             throw if (error is RawFrameLostException) RawFrameLostException(error.status, photo.failure) else error
         } finally {
             photos.remove(id)
         }
     }
 
-    /** The photo's capture result, from the camera's thread. */
-    fun onResult(id: Long, result: TotalCaptureResult, digitalGain: Float) {
+    /** The photo's capture result, from the camera's thread. [requestedGain] is as in [FrameCorrection.of]. */
+    fun onResult(id: Long, result: TotalCaptureResult, requestedGain: Int?) {
         val photo = photos[id] ?: return
-        photo.digitalGain = digitalGain
-        photo.result = result
         try {
-            val packed = FrameContractCodec.encodeFrame(id, result, metadata, size, digitalGain)
+            val correction = FrameCorrection.of(result, metadata, calibration(), requestedGain)
+            photo.correction = correction
+            photo.result = result
+            val packed = FrameContractCodec.encodeFrame(id, result, metadata, size, correction, photo.alignment)
             launchCall {
                 val status = EngineStatus.of(NativeEngineLibrary.submitPhotoResult(handle, packed, packed.position()))
                 if (status != EngineStatus.OK) fail(id, IllegalStateException("Capture result refused: $status"))
@@ -133,35 +127,46 @@ class RawFrameLoop internal constructor(
     /** Waits until no photo needs the camera any more. */
     suspend fun awaitCaptures() = photos.values.forEach { it.pixels.join() }
 
-    /** Call once the camera is closed. Frames that are being saved stay valid. */
+    /** Call once the camera is closed. */
     suspend fun close() = withContext(NonCancellable + engineDispatcher) {
         NativeEngineLibrary.endFrameLoop(handle)
         surface.release()
-        isClosed = true
-        destroyWhenUnused()
+        isDestroyed = true
+        NativeEngineLibrary.destroyFrameLoop(handle)
+        engine.removeUser()
     }
 
-    private fun giveBack(id: Long) {
-        launchCall {
-            NativeEngineLibrary.releasePhoto(handle, id)
-            unreturned--
-            destroyWhenUnused()
+    private fun CompletableDeferred<DevelopedPhoto>.finish(event: NativeEngineLibrary.ImageEvent) {
+        val buffer = event.buffer
+        if (buffer == null) completeExceptionally(RawDevelopException(event.status, event.message ?: event.status.name))
+        else complete(DevelopedPhoto(buffer.pixels, event.size, event.rowStride) { scope.launch { engine.giveBack(buffer) } })
+    }
+
+    /** The engine always finishes a photo, so an image that nobody waited for is still given back. */
+    private fun giveBack(photo: Photo, pixels: LentBuffer?) {
+        scope.launch {
+            pixels?.let(engine::giveBack)
+            try {
+                photo.image?.await()?.close()
+            } catch (_: RawDevelopException) {
+                // There is no image, and whoever waited for it has been told.
+            }
+            // After the image's own return, which was launched first.
+            scope.launch { engine.removeUser() }
         }
     }
 
-    private fun destroyWhenUnused() {
-        if (!isClosed || unreturned > 0) return
-        isDestroyed = true
-        NativeEngineLibrary.destroyFrameLoop(handle)
-    }
-
-    /** A camera callback can come later than everything that keeps the native loop alive. */
+    /** A camera callback can come later than the loop's end. */
     private fun launchCall(call: () -> Unit) {
         scope.launch { if (!isDestroyed) call() }
     }
 
-    private companion object {
+    companion object {
+        /** How many photos may wait for their frame at once: `kMaxWaiting` in raw_frame_loop.h. */
+        const val PAIRING_PLACES = 4
+        /** The camera's own RAW buffers: one per place, one being copied, and the reader's spare. */
+        const val READER_IMAGES = PAIRING_PLACES + 2
         /** Unique in the process, because photos of two sessions can be in progress at once. */
-        val nextPhotoId = AtomicLong(1)
+        internal val nextPhotoId = AtomicLong(1)
     }
 }

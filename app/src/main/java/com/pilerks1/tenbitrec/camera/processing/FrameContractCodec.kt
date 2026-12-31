@@ -9,6 +9,8 @@ import android.hardware.camera2.params.LensShadingMap
 import android.hardware.camera2.params.RggbChannelVector
 import android.util.Size
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
+import com.pilerks1.tenbitrec.camera.camera2.RawCrop
+import com.pilerks1.tenbitrec.camera.model.RawFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -18,12 +20,21 @@ import java.nio.ByteOrder
  * it is 1. A changed layout raises the version there and here. The packed size is the buffer's position.
  */
 internal object FrameContractCodec {
-    private const val VERSION = 1
+    private const val VERSION = 4
     private const val PROFILE_BYTES = 1024
-    private const val FRAME_BYTES = 256
+    private const val FRAME_BYTES = 512
+    private const val REQUEST_BYTES = 64
+    private const val ENGINE_BYTES = 256
+    private const val RECT_BYTES = 16
+    private const val POINT_BYTES = 8
 
     /** Android lists the color filter's colors, black levels included, in the same order as the engine's quad. */
-    fun encodeProfile(metadata: CameraMetadata): ByteBuffer = newBuffer(PROFILE_BYTES).apply {
+    fun encodeProfile(metadata: CameraMetadata): ByteBuffer {
+        val opticalBlack = metadata[CameraCharacteristics.SENSOR_OPTICAL_BLACK_REGIONS]?.toList().orEmpty()
+        return newBuffer(PROFILE_BYTES + opticalBlack.size * RECT_BYTES).apply { putProfile(metadata, opticalBlack) }
+    }
+
+    private fun ByteBuffer.putProfile(metadata: CameraMetadata, opticalBlack: List<Rect>) {
         putInt(metadata.require(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT))
         putCalibration(
             illuminant = metadata.require(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1),
@@ -36,6 +47,35 @@ internal object FrameContractCodec {
         putBool(illuminant2 != null && color2 != null)
         if (illuminant2 != null && color2 != null) putCalibration(illuminant2.toInt() and 0xFF, color2,
             metadata[CameraCharacteristics.SENSOR_FORWARD_MATRIX2], metadata[CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM2])
+        RawLevels.static(metadata).forEach(::putFloat)
+        putFloat(metadata.require(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL).toFloat())
+        putInt(opticalBlack.size)
+        opticalBlack.forEach { putRect(it) }
+    }
+
+    /** `EngineConfig` in engine.h: the kinds of photo to build shaders for, and the pipeline cache's path. */
+    fun encodeEngine(metadata: CameraMetadata, formats: List<RawFormat>, cachePath: String): ByteBuffer {
+        val path = cachePath.toByteArray()
+        return newBuffer(ENGINE_BYTES + path.size).apply {
+            putInt(metadata.require(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT))
+            putInt(formats.size)
+            formats.forEach { putInt(it.bits) }
+            putInt(path.size)
+            put(path)
+        }
+    }
+
+    /** `PhotoPlan` in frame_contract_reader.h. */
+    fun encodeRequest(request: RawPhotoRequest): ByteBuffer = newBuffer(REQUEST_BYTES).apply {
+        putBool(request.wantsSensorPixels)
+        putBool(request.develop != null)
+        request.develop?.let {
+            putDouble(it.greyPoint.toDouble())
+            putBool(it.useStaticLevels)
+            putBool(it.correctLensShading)
+            putBool(it.clampHighlights)
+            putInt(it.chromaLocation.code)
+        }
     }
 
     fun encodeFrame(
@@ -43,33 +83,46 @@ internal object FrameContractCodec {
         result: TotalCaptureResult,
         metadata: CameraMetadata,
         size: Size,
-        digitalGain: Float
+        correction: FrameCorrection,
+        alignment: Size
     ): ByteBuffer {
         // SENSOR_INFO_LENS_SHADING_APPLIED is ignored, as in DngCreator: the S24 sets it, but its RAW is uncorrected.
         val shading = result[CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP]
         val shadingBytes = (shading?.gainFactorCount ?: 0) * Float.SIZE_BYTES
-        return newBuffer(FRAME_BYTES + shadingBytes).apply {
+        val hotPixels = result[CaptureResult.STATISTICS_HOT_PIXEL_MAP].orEmpty()
+        val noise = correction.noise?.map { it.scale to it.offset }
+            ?: result[CaptureResult.SENSOR_NOISE_PROFILE]?.takeIf { it.size == 4 }?.map { it.first to it.second }
+        val greenSplit = result[CaptureResult.SENSOR_GREEN_SPLIT]
+        return newBuffer(FRAME_BYTES + shadingBytes + hotPixels.size * POINT_BYTES).apply {
             putLong(photoId)
             putLong(result.require(CaptureResult.SENSOR_TIMESTAMP))
             putLong(result[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 0L)
             putInt(result[CaptureResult.SENSOR_SENSITIVITY] ?: 0)
-            putFloat(digitalGain)
+            putFloat(correction.digitalGain)
             putInt(size.width)
             putInt(size.height)
-            blackLevels(result, metadata).forEach(::putFloat)
-            putFloat((result[CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL]
-                ?: metadata.require(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)).toFloat())
+            correction.levels.black.forEach(::putFloat)
+            putFloat(correction.levels.white)
             result.require(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT).forEach { putDouble(it.toDouble()) }
             putBool(shading != null)
             shading?.let { putShadingMap(it, metadata, size) }
+            putBool(true)
+            putRect(RawCrop.of(result, metadata, size, alignment))
+            putBool(noise != null)
+            noise?.forEach { putDouble(it.first); putDouble(it.second) }
+            putBool(greenSplit != null)
+            greenSplit?.let(::putFloat)
+            putInt(hotPixels.size)
+            hotPixels.forEach { putInt(it.x); putInt(it.y) }
         }
     }
 
-    private fun blackLevels(result: TotalCaptureResult, metadata: CameraMetadata): FloatArray =
-        result[CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL] ?: FloatArray(4).also { levels ->
-            val pattern = metadata.require(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
-            for (index in levels.indices) levels[index] = pattern.getOffsetForIndex(index % 2, index / 2).toFloat()
-        }
+    private fun ByteBuffer.putRect(rect: Rect) {
+        putInt(rect.left)
+        putInt(rect.top)
+        putInt(rect.width())
+        putInt(rect.height())
+    }
 
     private fun ByteBuffer.putCalibration(
         illuminant: Int,

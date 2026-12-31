@@ -1,5 +1,6 @@
 #include "camera_image_reader.h"
 
+#include <cstring>
 #include <format>
 #include <utility>
 
@@ -28,8 +29,8 @@ CameraImage::CameraImage(AImage* image) : image_(image) {
     AImage_getTimestamp(image, &timestamp_);
 }
 
-bool CameraImage::copyPixels(RawPacking packing, std::int32_t width, std::int32_t height,
-                             std::span<std::byte> output) const {
+bool CameraImage::copyRows(RawPacking packing, std::int32_t width, std::int32_t height,
+                           std::span<std::byte> output) const {
     std::int32_t imageWidth = 0;
     std::int32_t imageHeight = 0;
     std::int32_t rowStride = 0;
@@ -47,13 +48,12 @@ bool CameraImage::copyPixels(RawPacking packing, std::int32_t width, std::int32_
     const auto stride = static_cast<std::size_t>(rowStride);
     // The last row may have no padding.
     if (imageWidth != width || imageHeight != height || columns % 4 != 0 || stride < rowBytes ||
-        output.size() < rows * columns * sizeof(std::uint16_t) ||
+        output.size() < rows * rowBytes ||
         static_cast<std::size_t>(length) < (rows - 1) * stride + rowBytes) {
         return false;
     }
-    auto* const pixels = reinterpret_cast<std::uint16_t*>(output.data());
     for (std::size_t row = 0; row < rows; ++row) {
-        unpackRow(packing, {data + row * stride, rowBytes}, {pixels + row * columns, columns});
+        std::memcpy(&output[row * rowBytes], data + row * stride, rowBytes);
     }
     return true;
 }

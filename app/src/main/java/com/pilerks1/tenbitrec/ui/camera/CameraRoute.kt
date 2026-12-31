@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pilerks1.tenbitrec.ui.calibration.CalibrationScreen
 import com.pilerks1.tenbitrec.ui.camera.state.CameraActions
 import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
 import com.pilerks1.tenbitrec.ui.camera.state.CameraViewModel
@@ -24,6 +25,8 @@ internal fun CameraRoute(
     onShowDiagnostics: () -> Unit,
     settingsRequest: Boolean?,
     onSettingsRequestHandled: () -> Unit,
+    calibrationRequested: Boolean,
+    onCalibrationRequestHandled: () -> Unit,
     viewModel: CameraViewModel = viewModel {
         createCameraViewModel(checkNotNull(this[APPLICATION_KEY]), cameraRuntime)
     }
@@ -52,6 +55,12 @@ internal fun CameraRoute(
         viewModel.onEvent(if (settingsRequest) CameraUiEvent.OpenSettings else CameraUiEvent.CloseSettings)
         if (viewModel.uiState.value.isSettingsSheetVisible != settingsRequest) onSettingsRequestHandled()
     }
+    // After any settings request, which closes the sheet the calibration would otherwise be under.
+    LaunchedEffect(calibrationRequested, uiState.canCalibrate, settingsRequest) {
+        if (!calibrationRequested || !uiState.canCalibrate || settingsRequest != null) return@LaunchedEffect
+        viewModel.onEvent(CameraUiEvent.OpenCalibration)
+        onCalibrationRequestHandled()
+    }
     LaunchedEffect(lifecycleOwner) {
         viewModel.attachCamera(lifecycleOwner)
     }
@@ -66,7 +75,7 @@ internal fun CameraRoute(
     }
 
     SystemUiManagement()
-    ScreenTimeoutManagement(isRecording = uiState.isRecording)
+    ScreenTimeoutManagement(staysOn = uiState.isRecording || uiState.calibration != null)
     HdrBrightnessManagement(shouldLimitBrightness = uiState.isForceDisplaySdrEnabled)
     ActivityOrientationManagement(isRecording = uiState.isRecording)
 
@@ -77,4 +86,8 @@ internal fun CameraRoute(
         onNavigateToCompatibility = onNavigateToCompatibility,
         onShowDiagnostics = onShowDiagnostics
     )
+    uiState.calibration?.let { step ->
+        CalibrationScreen(step, onNext = { viewModel.onEvent(CameraUiEvent.ContinueCalibration) },
+            onClose = { viewModel.onEvent(CameraUiEvent.CloseCalibration) })
+    }
 }

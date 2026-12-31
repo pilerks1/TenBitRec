@@ -2,9 +2,7 @@
 // One thread handles one 2x2 quad and writes packed RGB, 6 bytes per pixel.
 import precision;
 import demosaic_mhc;
-import color_matrix;
-import gamut_pull_in;
-import bt709_curve;
+import develop_color;
 
 // Mirrored by DevelopPushConstants in core/graph/push_constants.h.
 struct DevelopPushConstants
@@ -12,6 +10,7 @@ struct DevelopPushConstants
     float4 colorRow0;
     float4 colorRow1;
     float4 colorRow2;
+    uint4 source; // where the image starts in the mosaic (x, y), and the mosaic's width and height
     uint4 dims;     // width, height, mosaic stride in pairs, output stride in bytes
     uint4 tileRect; // x, y, width, height in pixels
 };
@@ -25,8 +24,7 @@ struct DevelopPushConstants
 uint3 developPixel<let X : int, let Y : int>(QuadNeighborhood neighborhood)
 {
     let camera = demosaicPixel<X, Y>(neighborhood, kCfaPattern);
-    let working = applyColorMatrix(camera, pc.colorRow0, pc.colorRow1, pc.colorRow2);
-    let encoded = encodeBt709(pullInAndClipBt709(working));
+    let encoded = developColor(camera, pc.colorRow0, pc.colorRow1, pc.colorRow2);
     return uint3(encoded * 65535.0f + 0.5f);
 }
 
@@ -45,7 +43,7 @@ void main(uint3 thread: SV_DispatchThreadID)
         return;
     let px00 = pc.tileRect.xy + inTile;
 
-    let neighborhood = loadNeighborhood(mosaic, px00, pc.dims.xy, pc.dims.z);
+    let neighborhood = loadNeighborhood(mosaic, pc.source.xy + px00, pc.source.zw, pc.dims.z);
     let offset = px00.y * pc.dims.w + px00.x * 6u;
     storePixelPair(offset, developPixel<0, 0>(neighborhood), developPixel<1, 0>(neighborhood));
     storePixelPair(offset + pc.dims.w, developPixel<0, 1>(neighborhood), developPixel<1, 1>(neighborhood));

@@ -16,6 +16,7 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
+import com.pilerks1.tenbitrec.camera.model.ChromaLocation
 import com.pilerks1.tenbitrec.camera.model.RawControlLimits
 import com.pilerks1.tenbitrec.camera.model.RawFormat
 import com.pilerks1.tenbitrec.camera.model.RawSettings
@@ -125,7 +126,10 @@ private object UiTestbedCameraData {
             raw = RawControlLimits(analogIsoLimit = 800, minFps = 1, maxFps = 30)
         ),
         stream = RawStreamCapabilities(format, Size(4080, 3060), Size(1440, 1080), maxFps = 30, sensorOrientation = 90),
-        previewRanges = listOf(PreviewDynamicRange.SDR, PreviewDynamicRange.HLG)
+        previewRanges = listOf(PreviewDynamicRange.SDR, PreviewDynamicRange.HLG),
+        photoSize = Size(4080, 3060),
+        photoAlignment = Size(2, 2),
+        defaultPhotoQuality = 80
     )
 }
 
@@ -182,6 +186,7 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
         previewPlaceholderLabel = "UI TESTBED — NO CAMERA",
         cameraXCapabilities = UiTestbedCameraData.allControlsCapabilities,
         rawModeSupport = RawModeSupport.Available(UiTestbedCameraData.rawCameras),
+        photoChromaLocation = ChromaLocation.LEFT,
         zoomState = UiTestbedCameraData.testbedZoomState,
         recordingOptions = UiTestbedCameraData.recordingOptions,
         previewOptions = UiTestbedCameraData.previewOptions,

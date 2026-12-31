@@ -54,6 +54,7 @@ internal fun AppContent(
     // In-app back buttons return to settings; system back closes it and returns to the camera.
     var diagnosticsFromSettings by rememberSaveable { mutableStateOf(false) }
     var settingsRequest by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var calibrationRequested by rememberSaveable { mutableStateOf(false) }
     val openDiagnostics = { showDiagnostics = true }
     val closeDiagnostics = { showSettings: Boolean ->
         if (diagnosticsFromSettings) settingsRequest = showSettings
@@ -76,7 +77,9 @@ internal fun AppContent(
                         },
                         onShowDiagnostics = { diagnosticsFromSettings = true; openDiagnostics() },
                         settingsRequest = settingsRequest,
-                        onSettingsRequestHandled = { settingsRequest = null }
+                        onSettingsRequestHandled = { settingsRequest = null },
+                        calibrationRequested = calibrationRequested,
+                        onCalibrationRequestHandled = { calibrationRequested = false }
                     )
                     RequiredScanDialog(compatibilityViewModel.state)
                 }
@@ -85,6 +88,7 @@ internal fun AppContent(
                     onNavigateBack = { settingsRequest = false; currentScreen = AppScreen.Camera },
                     onNavigateUp = { settingsRequest = true; currentScreen = AppScreen.Camera },
                     onShowDiagnostics = openDiagnostics,
+                    onCalibrate = { settingsRequest = false; calibrationRequested = true; currentScreen = AppScreen.Camera },
                     hardwareEnabled = cameraRuntime.usesCameraHardware
                 )
             }
@@ -115,20 +119,21 @@ private fun CompatibilityRoute(
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onShowDiagnostics: () -> Unit,
+    onCalibrate: () -> Unit,
     hardwareEnabled: Boolean
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val calibrations by viewModel.calibrations.collectAsStateWithLifecycle()
     CompatibilityScreen(
         state = state,
-        engineState = engineState,
         onNavigateBack = onNavigateBack,
         onNavigateUp = onNavigateUp,
         onRetry = viewModel::retry,
         onRefresh = viewModel::refresh,
-        onOpenEngine = viewModel::loadEngine,
-        onRefreshEngine = viewModel::refreshEngine,
         onShowDiagnostics = onShowDiagnostics,
+        calibrationTimes = calibrations.mapValues { it.value.takenAtMillis },
+        onCalibrate = onCalibrate,
+        onExport = viewModel::export,
         hardwareEnabled = hardwareEnabled
     )
 }

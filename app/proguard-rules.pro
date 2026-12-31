@@ -30,9 +30,10 @@
 }
 
 
-# Native code finds this object, registers its functions and calls onPhotoFrame by name (JNI_OnLoad in
-# jni_bridge.cpp).
+# Native code finds this object, registers its functions and calls its callbacks by name (JNI_OnLoad
+# in jni_bridge.cpp).
 -keep class com.pilerks1.tenbitrec.camera.processing.NativeEngineLibrary {
     native <methods>;
-    public static void onPhotoFrame(long, int, java.nio.ByteBuffer);
+    public static void onPhotoFrame(long, int, long, java.nio.ByteBuffer);
+    public static void onPhotoDeveloped(long, int, long, java.nio.ByteBuffer, int, int, int, java.lang.String);
 }

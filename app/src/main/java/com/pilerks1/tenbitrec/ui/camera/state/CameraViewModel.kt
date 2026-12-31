@@ -11,12 +11,17 @@ import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingManager
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionManager
 import com.pilerks1.tenbitrec.camera.direct.Camera2RawSessionManager
+import com.pilerks1.tenbitrec.camera.encoding.RawEncoderCapabilities
 import com.pilerks1.tenbitrec.camera.encoding.RawOutputCoordinator
 import com.pilerks1.tenbitrec.camera.model.Bitrate
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CaptureMode
+import com.pilerks1.tenbitrec.camera.model.ChromaLocation
+import com.pilerks1.tenbitrec.camera.model.PhotoEncoding
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
 import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
+import com.pilerks1.tenbitrec.camera.processing.RawProcessingEngine
+import com.pilerks1.tenbitrec.data.calibration.CalibrationRepository
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityRepository
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
@@ -58,11 +63,15 @@ internal class CameraViewModel(
     private val controlCoordinator: CameraControlCoordinator,
     private val cameraRuntime: CameraRuntime,
     private val compatibility: CompatibilityRepository,
+    engine: RawProcessingEngine,
+    private val calibrations: CalibrationRepository,
     private val reporter: ErrorReporter
 ) : ViewModel() {
 
     private var recordingStartJob: Job? = null
     private var compatibilityJob: Job? = null
+    /** As the phone reports it, before the calibration. */
+    private var reportedRawSupport: RawModeSupport? = null
 
     // --- UI State ---
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -95,9 +104,14 @@ internal class CameraViewModel(
         isRecordingBusy = ::isRecordingBusy,
         cancelExposureTransition = manualControls::cancelTransition,
         applyCameraControls = { manualControls.applyCameraControls() },
-        onBindFinished = ::loadCompatibility
+        onBindFinished = ::loadCompatibility,
+        // Not at the switch: a phone whose engine can't start would otherwise start in RAW mode every time.
+        onRawReady = { preferencesManager.captureMode = CaptureMode.RAW }
     )
     private val rawCapture = RawCaptureController(_uiState, rawManager, photos)
+    private val calibration = CalibrationController(_uiState, viewModelScope, rawManager, cameraCatalog, engine,
+        controlCoordinator, calibrations, preferencesManager, reporter,
+        switchTo = { mode -> switchCaptureMode { it.withCaptureMode(mode) } })
     private val presets = CameraPresetController(
         uiState = _uiState,
         scope = viewModelScope,
@@ -170,17 +184,42 @@ internal class CameraViewModel(
                 if (state.captureMode == CaptureMode.RAW) state.copy(isCameraReady = ready) else state
             }
             collectState(rawManager.previewRanges) { state, ranges -> state.copy(rawPreviewRanges = ranges.keys.toList()) }
-            collectState(photos.photosInProgress) { state, count -> state.copy(photosInProgress = count) }
+            collectState(photos.queueState) { state, queue -> state.copy(rawPhotoQueue = queue) }
         }
     }
 
     private fun readRawModeSupport() {
         viewModelScope.launch {
-            val support = withContext(Dispatchers.Default) { RawModeSupport.read(cameraCatalog) }
-            _uiState.update { it.copy(rawModeSupport = support) }
+            val support = withContext(Dispatchers.Default) { RawModeSupport.read(cameraCatalog, RawEncoderCapabilities.heicEncoder()) }
+            calibrations.load()
+            // RAW mode's camera opens once this is known. A scan must finish first, because it tests the GPU too.
+            if (_uiState.value.captureMode == CaptureMode.RAW) {
+                loadCompatibility()
+                compatibilityJob?.join()
+            }
+            reportedRawSupport = support
+            _uiState.update { it.copy(rawModeSupport = support).withCalibrations() }
             manualControls.normalizeManualControls()
             binding.onRawSupportRead()
+            offerCalibration()
+            calibrations.state.collect {
+                _uiState.update { state -> state.withCalibrations() }
+                manualControls.normalizeManualControls()
+            }
         }
+    }
+
+    private fun CameraUiState.withCalibrations(): CameraUiState {
+        val reported = reportedRawSupport as? RawModeSupport.Available ?: return this
+        val taken = calibrations.state.value
+        // A reason found later stays.
+        return if (rawModeSupport !is RawModeSupport.Available) this else copy(rawModeSupport = RawModeSupport.Available(
+            reported.cameras.mapValues { (format, camera) -> taken[format]?.let { camera.withGainLimit(it.fullGainIso) } ?: camera }))
+    }
+
+    /** After the compatibility check, so its popup and this screen never overlap. */
+    private fun offerCalibration() {
+        if (compatibility.state.value.ready) calibration.offer()
     }
 
     /** What the CameraX settings can choose from when the app starts in RAW mode. The first bind replaces it. */
@@ -196,7 +235,9 @@ internal class CameraViewModel(
         val previous = _uiState.value.captureMode
         _uiState.update(change)
         if (_uiState.value.captureMode == previous) return
-        if (cameraRuntime.usesCameraHardware) preferencesManager.captureMode = _uiState.value.captureMode
+        if (cameraRuntime.usesCameraHardware && _uiState.value.captureMode == CaptureMode.CAMERAX) {
+            preferencesManager.captureMode = CaptureMode.CAMERAX
+        }
         binding.switchCamera()
     }
 
@@ -240,6 +281,12 @@ internal class CameraViewModel(
             is CameraUiEvent.TogglePause -> togglePause()
             is CameraUiEvent.ToggleCaptureMode -> switchCaptureMode { it.withNextCaptureMode() }
             is CameraUiEvent.TakePhoto -> rawCapture.takePhoto()
+            is CameraUiEvent.OpenCalibration -> {
+                binding.onSettingsClosed()
+                calibration.open()
+            }
+            is CameraUiEvent.ContinueCalibration -> calibration.next()
+            is CameraUiEvent.CloseCalibration -> calibration.close()
 
             is CameraUiEvent.SetLowLightBoost -> manualControls.setLowLightBoostRequested(event.enabled)
             is CameraUiEvent.SetZoomRatio -> {
@@ -325,7 +372,7 @@ internal class CameraViewModel(
 
     fun finishManualControlInteraction() = manualControls.applyCameraControls()
 
-    /** Runs once, after the first bind attempt, so a required scan shows its popup over the preview. A failure is reported and leaves the filter inactive. */
+    /** Runs once, after the first bind attempt, so a required scan shows its popup over the preview, or before RAW mode opens. A failure is reported and leaves the filter inactive. */
     private fun loadCompatibility() {
         if (compatibilityJob != null) return
         compatibilityJob = viewModelScope.launch { compatibility.load() }
@@ -336,7 +383,10 @@ internal class CameraViewModel(
     private fun collectCompatibility() {
         viewModelScope.launch {
             compatibility.state.mapNotNull { state -> state.report.takeIf { state.ready } }.collect { report ->
-                _uiState.update { it.copy(compatibilityFilter = CompatibilityFilter(report)) }
+                val photo = report.photoChecks.firstOrNull { it.encoding == PhotoEncoding.SDR_8 }
+                _uiState.update { it.copy(compatibilityFilter = CompatibilityFilter(report),
+                    photoChromaLocation = photo?.chromaLocation ?: ChromaLocation.LEFT) }
+                offerCalibration()
                 settings.correctStabilization()
             }
         }

@@ -11,16 +11,8 @@ internal object StillDngWriter {
 
     fun write(frame: RawFrame, output: OutputStream) {
         DngCreator(frame.characteristics, frame.result).use { creator ->
-            creator.setOrientation(exifOrientation(frame.orientationDegrees))
-            creator.writeByteBuffer(output, frame.size, frame.pixels, 0)
+            creator.setOrientation(PhotoExifTags.orientation(frame.orientationDegrees))
+            creator.writeByteBuffer(output, frame.size, checkNotNull(frame.sensorPixels), 0)
         }
-    }
-
-    /** The EXIF orientation codes DngCreator takes. */
-    private fun exifOrientation(degrees: Int): Int = when (degrees) {
-        90 -> 6
-        180 -> 3
-        270 -> 8
-        else -> 1
     }
 }

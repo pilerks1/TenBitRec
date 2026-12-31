@@ -56,6 +56,15 @@ object CameraRequestCompiler {
         return builder.build()
     }
 
+    /** Focus at infinity, which also blurs a wall's texture, and no stabilization. */
+    fun holdLens(overrides: CameraRequestOverrides, capabilities: CameraCapabilities?): CameraRequestOverrides {
+        val still = if (capabilities?.supportsOpticalStabilization != true) overrides else overrides.plus(
+            CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, AndroidCameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        return if (capabilities?.hasManualFocusControl != true) still else still
+            .plus(CaptureRequest.CONTROL_AF_MODE, AndroidCameraMetadata.CONTROL_AF_MODE_OFF)
+            .plus(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+    }
+
     private fun exposureCompensationIndex(
         state: CameraControlValues,
         capabilities: CameraCapabilities?

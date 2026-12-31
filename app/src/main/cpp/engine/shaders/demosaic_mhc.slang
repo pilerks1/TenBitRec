@@ -19,6 +19,14 @@ int mirrorIndex(int i, int n)
     return i;
 }
 
+public DemosaicScalar loadMirroredSample(
+    StructuredBuffer<MosaicPair> mosaic, int x, int y, uint2 size, uint stridePairs)
+{
+    let column = uint(mirrorIndex(x, int(size.x)));
+    let row = uint(mirrorIndex(y, int(size.y)));
+    return DemosaicScalar(mosaic[row * stridePairs + (column >> 1u)][column & 1u]);
+}
+
 QuadNeighborhood loadInterior(StructuredBuffer<MosaicPair> mosaic, uint2 px00, uint stridePairs)
 {
     QuadNeighborhood n = {};
@@ -49,14 +57,9 @@ QuadNeighborhood loadMirrored(StructuredBuffer<MosaicPair> mosaic, uint2 px00, u
 {
     QuadNeighborhood n = {};
     for (int row = 0; row < 6; row++)
-    {
-        let y = uint(mirrorIndex(int(px00.y) + row - 2, int(size.y)));
         for (int column = 0; column < 6; column++)
-        {
-            let x = uint(mirrorIndex(int(px00.x) + column - 2, int(size.x)));
-            n.samples[row][column] = DemosaicScalar(mosaic[y * stridePairs + (x >> 1u)][x & 1u]);
-        }
-    }
+            n.samples[row][column] = loadMirroredSample(
+                mosaic, int(px00.x) + column - 2, int(px00.y) + row - 2, size, stridePairs);
     return n;
 }
 
@@ -68,23 +71,13 @@ public QuadNeighborhood loadNeighborhood(
     return loadInterior(mosaic, px00, stridePairs);
 }
 
-// Demosaics the quad's pixel (X, Y). cfaPattern: bit 0 is red's column in the quad, bit 1 its row.
-// The result is signed and may exceed the clip level.
-public float3 demosaicPixel<let X : int, let Y : int>(QuadNeighborhood n, uint cfaPattern)
+// The color at one photosite, from its value and the sums around it: the neighbors beside (h1) and above and
+// below (v1), those two away (h2, v2), and the diagonal ones (d). The result is signed and may exceed the
+// clip level.
+public float3 combine(DemosaicScalar c, DemosaicScalar h1, DemosaicScalar v1, DemosaicScalar h2, DemosaicScalar v2,
+    DemosaicScalar d, bool inRedColumn, bool inRedRow)
 {
     typealias S = DemosaicScalar;
-    let row = Y + 2;
-    let column = X + 2;
-    let c = n.samples[row][column];
-    let h1 = n.samples[row][column - 1] + n.samples[row][column + 1];
-    let v1 = n.samples[row - 1][column] + n.samples[row + 1][column];
-    let h2 = n.samples[row][column - 2] + n.samples[row][column + 2];
-    let v2 = n.samples[row - 2][column] + n.samples[row + 2][column];
-    let d = n.samples[row - 1][column - 1] + n.samples[row - 1][column + 1]
-        + n.samples[row + 1][column - 1] + n.samples[row + 1][column + 1];
-
-    let inRedColumn = uint(X) == (cfaPattern & 1u);
-    let inRedRow = uint(Y) == (cfaPattern >> 1u);
     if (inRedColumn == inRedRow)
     {
         // A red or blue photosite.
@@ -96,4 +89,19 @@ public float3 demosaicPixel<let X : int, let Y : int>(QuadNeighborhood n, uint c
     let beside = S(0.625) * c + S(0.5) * h1 - S(0.125) * (d + h2) + S(0.0625) * v2;
     let stacked = S(0.625) * c + S(0.5) * v1 - S(0.125) * (d + v2) + S(0.0625) * h2;
     return inRedRow ? float3(beside, c, stacked) : float3(stacked, c, beside);
+}
+
+// Demosaics the quad's pixel (X, Y). cfaPattern: bit 0 is red's column in the quad, bit 1 its row.
+public float3 demosaicPixel<let X : int, let Y : int>(QuadNeighborhood n, uint cfaPattern)
+{
+    let row = Y + 2;
+    let column = X + 2;
+    let c = n.samples[row][column];
+    let h1 = n.samples[row][column - 1] + n.samples[row][column + 1];
+    let v1 = n.samples[row - 1][column] + n.samples[row + 1][column];
+    let h2 = n.samples[row][column - 2] + n.samples[row][column + 2];
+    let v2 = n.samples[row - 2][column] + n.samples[row + 2][column];
+    let d = n.samples[row - 1][column - 1] + n.samples[row - 1][column + 1]
+        + n.samples[row + 1][column - 1] + n.samples[row + 1][column + 1];
+    return combine(c, h1, v1, h2, v2, d, uint(X) == (cfaPattern & 1u), uint(Y) == (cfaPattern >> 1u));
 }

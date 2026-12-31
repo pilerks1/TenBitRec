@@ -87,11 +87,9 @@ data class MemoryType(val heap: Int, val properties: Int)
 
 data class DeviceExtension(val name: String, val version: Long)
 
-/** The result of building every shader pipeline, and the memory the engine's buffers use. */
+/** The result of building every shader pipeline, and the memory the engine's photo buffers use. */
 data class PipelineTest(
     val buildMilliseconds: Long,
-    val inputMemoryType: Int,
-    val inputMemoryProperties: Int,
-    val outputMemoryType: Int,
-    val outputMemoryProperties: Int
+    val pixelMemoryType: Int,
+    val pixelMemoryProperties: Int
 )

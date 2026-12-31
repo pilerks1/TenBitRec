@@ -99,10 +99,10 @@ internal fun SystemUiManagement() {
 }
 
 @Composable
-internal fun ScreenTimeoutManagement(isRecording: Boolean) {
+internal fun ScreenTimeoutManagement(staysOn: Boolean) {
     val window = checkNotNull(LocalActivity.current).window
-    DisposableEffect(window, isRecording) {
-        if (isRecording) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    DisposableEffect(window, staysOn) {
+        if (staysOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }

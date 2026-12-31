@@ -8,6 +8,7 @@ import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.RawAlgorithm
 import com.pilerks1.tenbitrec.camera.model.RawCameraSettings
 import com.pilerks1.tenbitrec.camera.model.RawFormat
+import com.pilerks1.tenbitrec.camera.model.RawPhotoOutput
 import com.pilerks1.tenbitrec.camera.model.RawPipeline
 import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RawStep
@@ -18,7 +19,7 @@ import org.json.JSONObject
 
 /**
  * The `raw` section of a preset, under [PresetCodec]'s rules. A step without a built algorithm and
- * the output settings can't be changed yet, so they aren't stored.
+ * the video output settings can't be changed yet, so they aren't stored.
  */
 internal object RawSettingsCodec {
     private val storedSteps = RawStep.entries.filter { it.isAvailable }
@@ -34,11 +35,17 @@ internal object RawSettingsCodec {
             putNullable("previewDynamicRange", value.camera.previewDynamicRange?.storageId)
         })
         put("photo", encodePipeline(value.photo))
+        put("photoOutput", JSONObject().apply {
+            // "quality" held a default nobody had chosen, so it is no longer read.
+            putNullable("heicQuality", value.photoOutput.quality)
+            put("saveDng", value.photoOutput.saveDng)
+        })
         put("video", encodePipeline(value.video))
     }
 
     fun decode(fields: PresetFields, defaults: RawSettings): RawSettings {
         val camera = fields.section("camera")
+        val photoOutput = fields.section("photoOutput")
         return defaults.copy(
             camera = RawCameraSettings(
                 format = camera.field("rawFormat", defaults.camera.format) { key -> nullable(key) { storageId<RawFormat>(it) } },
@@ -53,7 +60,13 @@ internal object RawSettingsCodec {
                 }
             ),
             photo = decodePipeline(fields.section("photo"), defaults.photo),
-            video = decodePipeline(fields.section("video"), defaults.video)
+            video = decodePipeline(fields.section("video"), defaults.video),
+            photoOutput = defaults.photoOutput.copy(
+                quality = photoOutput.field("heicQuality", defaults.photoOutput.quality) { key ->
+                    nullable(key) { getInt(it).also { value -> require(value in RawPhotoOutput.QUALITY_RANGE) } }
+                },
+                saveDng = photoOutput.field("saveDng", defaults.photoOutput.saveDng, JSONObject::getBoolean)
+            )
         )
     }
 

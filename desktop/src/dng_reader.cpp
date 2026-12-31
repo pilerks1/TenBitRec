@@ -196,9 +196,9 @@ Result<DngPhoto> readDng(const std::filesystem::path& file) {
                    .orientation = readOrientation(*raw),
                    .camera = std::string(static_cast<const char*>(raw->imgdata.idata.make)) + " " +
                              static_cast<const char*>(raw->imgdata.idata.model)};
-    photo.capture.profile = *profile;
-    auto pixels = copyActiveArea(*raw, *frame);
-    photo.capture.frames.push_back({.descriptor = std::move(*frame), .pixels = std::move(pixels)});
+    photo.profile = *profile;
+    photo.pixels = copyActiveArea(*raw, *frame);
+    photo.frame = std::move(*frame);
     return photo;
 }
 

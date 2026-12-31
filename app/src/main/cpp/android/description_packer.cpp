@@ -11,7 +11,7 @@
 namespace tenbitrec::engine {
 namespace {
 
-constexpr std::uint32_t kDescriptionVersion = 2;
+constexpr std::uint32_t kDescriptionVersion = 3;
 
 class Writer {
 public:
@@ -67,6 +67,14 @@ public:
     void put(const FormatSupport& format) { putAll(format.name, format.features); }
     void put(const MemoryHeap& heap) { putAll(heap.bytes, heap.flags, heap.budgetBytes, heap.usedBytes); }
     void put(const MemoryType& type) { putAll(type.heap, type.properties); }
+    void put(const ImportResult& result) { putAll(result.isUsable, result.detail); }
+    void put(const PixelPosition& position) { putAll(position.x, position.y); }
+    void put(const ChannelMeasurement& channel) {
+        putAll(channel.firstMean, channel.secondMean, channel.noise, channel.patternNoise, channel.rowBanding,
+               channel.columnBanding, channel.top, channel.atTop, channel.darkestBlock,
+               channel.brightestBlock, channel.blocks, channel.signalSum, channel.signalSquareSum,
+               channel.noiseSum, channel.signalNoiseSum);
+    }
     void put(const DeviceExtension& extension) { putAll(extension.name, extension.version); }
 
 private:
@@ -123,8 +131,37 @@ bool pack(const DeviceDescription& description, std::span<std::byte> buffer) {
 
 bool pack(const PipelineTest& test, std::span<std::byte> buffer) {
     Writer writer(buffer);
-    writer.putAll(test.buildMilliseconds, test.inputMemoryType, test.inputMemoryProperties,
-                  test.outputMemoryType, test.outputMemoryProperties);
+    writer.putAll(test.buildMilliseconds, test.pixelMemoryType, test.pixelMemoryProperties);
+    return writer.fits();
+}
+
+bool pack(const FrameMeasurement& measurement, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.put(measurement);
+    return writer.fits();
+}
+
+bool pack(const std::vector<PixelPosition>& positions, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.put(positions);
+    return writer.fits();
+}
+
+bool pack(const std::vector<std::string>& names, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.put(names);
+    return writer.fits();
+}
+
+bool pack(const ImportResult& result, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.put(result);
+    return writer.fits();
+}
+
+bool pack(const RawImportResult& result, std::span<std::byte> buffer) {
+    Writer writer(buffer);
+    writer.putAll(result.hardwareBuffer, result.hostPointer);
     return writer.fits();
 }
 

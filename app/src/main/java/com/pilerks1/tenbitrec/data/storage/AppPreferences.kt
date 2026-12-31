@@ -39,6 +39,11 @@ class AppPreferences(context: Context) {
         get() = if (prefs.getString("capture_mode", null) == "raw") CaptureMode.RAW else CaptureMode.CAMERAX
         set(value) = prefs.edit { putString("capture_mode", if (value == CaptureMode.RAW) "raw" else "camerax") }
 
+    /** The Android build for which the user took or declined the sensor calibration. */
+    var calibrationAnsweredFor: String?
+        get() = prefs.getString("calibration_answered_for", null)
+        set(value) = prefs.edit { putString("calibration_answered_for", value) }
+
     /** App-wide display choices; never stored in presets. */
     var respectDisplayCutouts: Boolean
         get() = prefs.getBoolean("respect_display_cutouts", false)

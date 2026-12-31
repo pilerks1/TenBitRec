@@ -32,10 +32,9 @@ total ISO    = ISO slider × digital gain slider
 digital gain = total ISO ÷ rawIso(requested ISO)
 ```
 
-`rawIso` is the gain really in the RAW ([calibration.md](calibration.md#missing-gain)). Dividing by it means gain the phone reports but leaves out is added exactly once. Where calibration finds the RAW stops following ISO sooner than the analog limit, the ISO slider ends there instead.
+`rawIso` is the gain really in the RAW ([calibration.md](../../calibration.md#calculations)). Dividing by it means gain the phone reports but leaves out is added exactly once. Where calibration finds the RAW stops following ISO sooner than the analog limit, the ISO slider ends there instead.
 
 - **Every frame carries its own gain,** as photos already do. The digital gain travels as a tag on the capture request and is read back with that frame's result, so in a recording a change lands on the right frame.
-- **EXIF ISO** in the HEIC is the total ISO.
 
 On a phone whose RAW does include gain above the limit, `rawIso` says so and the engine adds only what is missing.
 
@@ -49,7 +48,6 @@ Exists for one frame and a DNG, from the press to the saved file ([../../raw-mod
 
 - Room for the whole set is reserved in the engine, not only in the frame loop, and a set's requests are submitted together.
 - When every frame in the set has been paired or has failed, the set becomes one photo job: the frame loop builds the descriptors and hands images and descriptors to the engine ([engine.md](engine.md)).
-- The number of photos in progress is limited by the engine's queue budget, instead of two.
 - When a session closes, photos that already have both halves keep processing, and the background count goes down for the rest.
 
 Outside a recording there is no continuous RAW stream (App AE and App WB later add periodic RAW metering frames; see [../app-ae-wb.md](../app-ae-wb.md#raw-mode)). A photo during a recording is a later opportunistic feature ([design.md](design.md#photo-and-video)).

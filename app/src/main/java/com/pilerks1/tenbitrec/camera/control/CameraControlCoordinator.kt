@@ -66,6 +66,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
     private var lastSubmissionMs = 0L
     private var transitionVersion = 0L
     private var transitioning = false
+    private var isLensHeld = false
     private var boostRequested = false
     private val boostChanges = MutableStateFlow(0L)
     private var boostRevision = 0L
@@ -140,6 +141,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         appliedMeteringRevision = meteringRevision
         transitionVersion++
         transitioning = false
+        isLensHeld = false
         backend?.detach()
         backend = null
         desired = null
@@ -333,6 +335,7 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
 
     private fun snapshot(state: DesiredCameraState, lock: Boolean? = null): CameraRequestOverrides =
         CameraRequestCompiler.compile(state.controls, state.settings, state.capabilities, lock)
+            .let { if (isLensHeld) CameraRequestCompiler.holdLens(it, state.capabilities) else it }
 
     private suspend fun submit(attachment: CameraRequestBackend, state: DesiredCameraState, lock: Boolean? = null) {
         ensureCurrent(attachment)
@@ -355,6 +358,20 @@ class CameraControlCoordinator(private val results: CameraResultReader, private 
         val state = desired ?: throw CameraRequestSupersededException()
         submit(attachment, state)
         photos.capturePhoto(photoId, RawPhotoExposure.compile(snapshot(state), state.controls, state.capabilities))
+    }
+
+    /** A frame for the calibration, with exactly this exposure. Throws as [capturePhoto] does. */
+    suspend fun captureFixed(photoId: Long, iso: Int, shutterNanos: Long) = mutex.withLock {
+        val photos = backend as? PhotoBackend ?: throw CameraRequestSupersededException()
+        val state = desired ?: throw CameraRequestSupersededException()
+        photos.capturePhoto(photoId, RawPhotoExposure.fixed(snapshot(state), iso, shutterNanos))
+    }
+
+    /** Keeps focus and stabilization still, for the calibration, until released or the camera closes. */
+    fun holdLens(isHeld: Boolean) {
+        isLensHeld = isHeld && backend != null
+        immediate = true
+        signal.trySend(Unit)
     }
 
     suspend fun transition(

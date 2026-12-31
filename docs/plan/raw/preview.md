@@ -43,4 +43,4 @@ On the S24:
 
 1. HLG preview displays as HDR on the screen, by eye.
 
-Which dynamic ranges work beside the RAW stream is also measured by the compatibility report's RAW tab ([compatibility-tab.md](compatibility-tab.md#raw-sessions)).
+Which dynamic ranges work beside the RAW stream is also measured by the compatibility report's RAW tab ([compatibility.md](../../compatibility.md)).

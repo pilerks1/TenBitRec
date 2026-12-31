@@ -1,48 +1,62 @@
 # RAW Mode: Photo Output
 
-Status: planned, not implemented. Only the DNG writer exists in code ([../../raw-mode.md](../../raw-mode.md#photos)); other existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
+Status: planned, not implemented. 8-bit HEIC and optional DNG photos exist ([../../raw-mode.md](../../raw-mode.md#photos)); other existing code it builds on is named as such and described in [../../app-structure.md](../../app-structure.md).
 
 How a developed photo becomes a file: the HEIC encoder and its container, the DNG, the EXIF block, and later formats beyond 10 bits. Storage, the encoder input tiers and licensing are shared with video and are in [encoding.md](encoding.md); the image's color, range and chroma are in [color-output.md](color-output.md).
 
-## HEIC: hardware encoder and `MediaMuxer`
+## 8-bit HEIC: the HEIC encoder
 
-`StillHeifEncoder` uses two platform APIs directly:
+Exists, in encoder tier 4 of [encoding.md](encoding.md#encoder-input-tiers), with one CPU copy into the encoder's own buffer. Where the encoder passes the round trip, tier 1 later removes the copy.
 
-- **`MediaCodec`** with the device's hardware HEIC image encoder (`image/vnd.android.heic`), in buffer input mode. The HEIC encoder splits the image into the HEIF tile grid itself.
-- **`MediaMuxer`** in HEIF mode writes the container: the grid, rotation (`setOrientationHint`, written as HEIF `irot`), the requested color tags (from `KEY_COLOR_STANDARD`, `KEY_COLOR_TRANSFER` and `KEY_COLOR_RANGE`), and the EXIF item (see EXIF block for how it gets there). **Device check required:** AOSP `MPEG4Writer` gates HEIF `colr` (`nclx`) writing on platform flags and valid color aspects, so actual encoded container bytes must be verified by required output validation ([compatibility-encoders.md](compatibility-encoders.md#output-validation)). Where the box is missing or wrong, HDR and 10-bit HEIC are unavailable, with the reason.
+A HEIC encoder is required for 8-bit because it takes the whole image and does the tiling itself. Phones with only a plain HEVC encoder could later use the tiled path below at 8 bits.
 
-How the image reaches the encoder in the copy tier (tier 4 in [encoding.md](encoding.md#encoder-input-tiers); the first version uses only this tier):
+## 10-bit HEIC: tiled HEVC (later)
 
-- Across JNI, only a pointer moves: the engine wraps its output buffer as a direct `ByteBuffer` (address and size). No pixels cross JNI.
-- The encoder only accepts data in input buffers it allocates itself, so the image is copied once, whole, from the engine's buffer into the encoder's: about 37 MB for 10-bit and 19 MB for 8-bit at 12 MP. The copy is native memory to native memory (on the order of 10 ms), with nothing in the Java heap.
-- **The copy is plane by plane and row by row, never one flat copy.** Hardware encoders pad their input buffers: rows are aligned to a stride (often 64 or 128 bytes) and planes to a slice height (often 16–64 rows), so a 4080 × 3060 image can sit in a 4096 × 3072 buffer. The engine's buffer is tightly packed. A single flat `put` would skew the rows and misplace the chroma plane. `StillHeifEncoder` reads the layout from `getInputImage` (each plane's row stride and pixel stride), falling back to `KEY_STRIDE` and `KEY_SLICE_HEIGHT` from the input format, and copies each row with a `put` between direct-buffer slices: about 4,500 native row copies at 12 MP, the same total bytes and roughly the same time as one copy.
-- **Queuing the filled buffer.** `queueInputBuffer` takes a byte size, which must cover the padded layout (computed from the stride and slice height), not the tight `width × height × 3/2` size, or the end of the chroma plane is cut off. The buffer's capacity is read from `getInputBuffer` *before* `getInputImage` is called: calling either one invalidates whatever the other returned for that index.
-- The copy tier keeps the color conversion in the engine and works the same on every device, so it is the fallback on every device. Where the encoder passes the round trip, encoder tier 1 removes the copy (see [encoding.md](encoding.md#encoder-input-tiers)).
+After M5. HLG, PQ and Apple Log photos need it too. A HEIC encoder can list 10-bit input and still write nothing, or 8 bits. The HEVC video encoder does write 10 bits, but some phones can't open a large 10-bit HEIC made of one HEVC picture. So the app cuts the image into tiles, the layout HEIC encoders use.
 
-8-bit and 10-bit:
+`TiledHeifEncoder` (`camera/encoding/`), beside `StillHeifEncoder` with the same interface:
 
-- The encoder is told the input layout by its color format. 8-bit uses `COLOR_FormatYUV420Flexible`, available on every supported API level; the plane layout from `getInputImage` says whether chroma is planar or interleaved, and in which order (NV12 is U first, NV21 is V first), and the row copy follows it.
-- 10-bit P010 uses `COLOR_FormatYUVP010`, the public constant for 10-bit buffer input, which exists only from API 33 (Android 13). Below API 33 there is no public way to hand an encoder 10-bit buffers, so 10-bit options need API 33+ (the S24 on Android 17 is far past that) and an encoder reporting a 10-bit HEIC profile.
-- Offered bit depths come from what the encoder reports through `MediaCodecList`. Unsupported options are grayed, like the video codec options. Some encoders accept P010 yet output 8-bit, so a 10-bit option is enabled only once required output validation has read 10 bits from the encoded SPS ([compatibility-encoders.md](compatibility-encoders.md#output-validation)).
+1. **Tiles of 512 × 512** from the engine's P010 image, row by row. The engine's `6.1` writes NV12 today and gains P010 with this. The right and bottom edges repeat the last pixels to fill a tile, and the grid's size crops them away.
+2. **One HEVC encoder session** at 512 × 512: Main 10, P010 input, every tile a key frame, the photo's color tags, full range, and the encoder's constant quality mode. Without that mode, a bitrate set from the photo's size and quality. Tiles go in row by row, and the end-of-stream flag is on the last one.
+3. **`MediaMuxer`** in HEIF mode gets the encoder's output format as `image/vnd.android.heic`, with the whole photo's size, `KEY_TILE_WIDTH`, `KEY_TILE_HEIGHT`, `KEY_GRID_COLUMNS` and `KEY_GRID_ROWS`. Rotation, EXIF and the color tag work as at 8 bits.
 
-Why a HEIC encoder is required: a HEIC encoder takes the whole image and does the tiling itself. Jetpack `HeifWriter`, a thin layer over these same two APIs, can also make HEICs on phones that only have a plain HEVC video encoder, by cutting the image into tiles and encoding each as a frame. It isn't used because its buffer input (`addYuvBuffer`) takes a Java `byte[]` in 8-bit YUV only, which would force a heap copy and rule out 10-bit. Supporting HEVC-only phones later means either `HeifWriter` on those phones (8-bit only) or doing the same tiling ourselves.
+### Hardware gate
 
-Rotation: the EXIF block inside the HEIC always has `Orientation = 1`, because some viewers apply both `irot` and EXIF and would rotate twice. The real orientation goes only in the DNG (`DngCreator.setOrientation`).
+`RawEncoderCapabilities.tiledHevcEncoder()`. The path exists only where one encoder meets all of these, and otherwise 10-bit is grayed with the first missing one as the reason:
 
-Quality comes from the photo output part of `RawSettings`.
+| Needs | Call |
+| --- | --- |
+| Android 13, for P010 buffers | `SDK_INT` ≥ 33 |
+| An HEVC encoder in hardware. Software ones are never used ([encoding.md](encoding.md#licensing)) | `isHardwareAccelerated`, not an alias |
+| 10-bit input from memory | `COLOR_FormatYUVP010` in `colorFormats` |
+| The Main 10 profile | `HEVCProfileMain10` in `profileLevels` |
+| 512 × 512 | `VideoCapabilities.isSizeSupported` |
+| All of it together | `CodecCapabilities.isFormatSupported` with the exact format that is configured |
+
+### Which path a 10-bit photo takes
+
+The gate only says that the path can be tried. The output check ([compatibility-encoders.md](compatibility-encoders.md#output-validation)) decides, for each encoding: the HEIC encoder if it passed, else the tiled path if it passed, else 10-bit is grayed with the reason. The app never changes a 10-bit photo to 8 bits.
+
+## Phones without a HEIC encoder
+
+RAW mode is grayed today where there is no hardware HEIC encoder. That is a limit of the first version, not of RAW mode.
+
+- **Once a second output exists** (tiled HEVC at 8 bits, or a format from [Beyond 10 bits](#beyond-10-bits-later)), the photo format setting lists what the phone can write, and the best one is the default. `NO_PHOTO_ENCODER` then means that the phone can write none of them, and its text says "no supported photo encoder" instead of naming HEIC.
+- **Once an output needs no hardware encoder,** such as 16-bit PNG or a DNG alone, every phone can write a photo. The requirement and its reason are removed.
+- The photo's size then comes from the chosen output's alignment, not always from the HEIC encoder's.
 
 ## DNG: platform `DngCreator`
 
 `StillDngWriter` exists. Still to come:
 
-- It becomes optional, per the DNG save setting, once there is a HEIC, and reads the engine's pool buffer. A photo made from several frames saves one DNG per frame.
-- `DngCreator` has no setters for `BaselineExposure` and `NoiseProfile`, so `StillDngWriter` sets both tags in the finished file from the calibration (`BaselineExposure` holds the digital gain today) ([calibration.md](calibration.md#where-the-results-are-used)) before publishing it. With no calibration, the tags stay as `DngCreator` wrote them.
+- A photo made from several frames saves one DNG per frame.
+- `DngCreator` has no setters for `BaselineExposure` and `NoiseProfile`, so `StillDngWriter` sets both tags in the finished file from the calibration (`BaselineExposure` holds the digital gain today) ([calibration.md](../../calibration.md#where-the-results-are-used)) before publishing it. With no calibration, the tags stay as `DngCreator` wrote them.
 
 ## EXIF block (`StillExifBuilder`)
 
-EXIF for the HEIC holds exposure, ISO, aperture, focal length, make and model, date and time, `Orientation = 1`, and later GPS. Android has no public API that builds one (`ExifInterface` can't write HEIF).
+EXIF for the HEIC holds exposure, ISO, aperture, focal length, make and model, date and time, orientation, and later GPS. Android has no public API that builds one (`ExifInterface` can't write HEIF).
 
-**How the block reaches the file (an approved exception to the platform-API rule in `AGENTS.md`):** `MediaMuxer` has no public EXIF method. In HEIF mode it accepts an EXIF item as a sample written with `writeSampleData` and the buffer flag value `16` (`MediaCodec.BUFFER_FLAG_MUXER_DATA`, a hidden constant), with the block preceded by the `Exif\0\0` header. This is exactly how Jetpack `HeifWriter` adds EXIF, through the same platform muxer, so it is a de facto contract rather than a public one. Passing the integer value is not a hidden-API call, so Android's hidden-API restrictions don't block it. It is a device check on Android 17. If a future Android drops it, EXIF falls back to being written into the file after muxing; that fallback is not built unless needed. Keep this call: it is deliberate, documented here, and the only use of a hidden constant in the app.
+How the block reaches the file exists ([../../raw-mode.md](../../raw-mode.md#heic-writer)).
 
 TenBitRec builds the block itself, in Kotlin (`StillExifBuilder` in `camera/encoding/`), to the EXIF specification (CIPA DC-008): a TIFF header, IFD0 with a pointer to the Exif IFD (and later the GPS IFD), correct field types (RATIONAL, SRATIONAL, ASCII with terminator, and so on), and word-aligned offsets. It produces plain TIFF bytes starting at the byte-order mark (`II`/`MM`); each consumer adds whatever prefix its container expects (for example the `Exif\0\0` header or a TIFF-header offset), so the same block serves HEIF now and AVIF, JPEG XL or PNG `eXIf` later. It is validated by hand with `exiftool -validate -warning -a` on the PC, for both the block and the finished HEIC.
 
@@ -61,9 +75,7 @@ Why Kotlin: every input (capture result, camera characteristics, clock, orientat
 
 On the S24:
 
-1. The HEIC encoder accepts NV12 and P010 buffer input (and, where the round trip passed, tier 1 buffers), and 10-bit HLG and PQ produce a 10-bit HEIC with the right `colr` tags (primaries, transfer, matrix, range).
-2. The muxer writes the EXIF item from a `writeSampleData` call with flag `16`, and the `Exif\0\0` prefix it expects is confirmed with `exiftool -validate`.
-3. The encoder's input layout: row stride, pixel stride and slice height for NV12 and P010, from `getInputImage` and the input format, and the minimum size and width/height alignment it reports.
+1. A real 10-bit photo from the tiled path opens in Samsung Gallery, Google Photos and on a PC, with no visible seams between tiles.
+2. `exiftool -validate -warning -a` finds nothing wrong in the EXIF block or the HEIC.
+3. The tiled path's time for one 12 MP photo.
 4. Orientation displays correctly in Samsung Gallery, Google Photos, and on a PC.
-
-Checks 1 and 3, and the presence of the EXIF item in check 2, are also measured by the compatibility report's output validation ([compatibility-encoders.md](compatibility-encoders.md#output-validation)).

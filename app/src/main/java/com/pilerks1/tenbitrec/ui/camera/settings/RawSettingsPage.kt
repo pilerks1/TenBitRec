@@ -63,7 +63,7 @@ internal fun RawSettingsPage(state: CameraUiState, onEvent: (CameraUiEvent) -> U
             HorizontalPager(pagerState, verticalAlignment = Alignment.Top) { index ->
                 Column(Modifier.padding(horizontal = SettingsDimensions.screenPadding)) {
                     val type = types[index]
-                    RawCaptureTypeSections(type, state.rawSettings) { onEvent(CameraUiEvent.SetRawSettings(it)) }
+                    RawCaptureTypeSections(type, state.rawSettings, state.rawCamera?.defaultPhotoQuality) { onEvent(CameraUiEvent.SetRawSettings(it)) }
                     SectionDivider()
                     StorageSettingsSection(state.rawStorageUris[type]) { onEvent(CameraUiEvent.SetStorageUri(it, type)) }
                 }
@@ -83,13 +83,13 @@ private fun RawSharedSections(state: CameraUiState, onEvent: (CameraUiEvent) -> 
 
 /** Photo and video differ only in their values and output sections. */
 @Composable
-private fun RawCaptureTypeSections(type: RawCaptureType, settings: RawSettings, onChange: (RawSettings) -> Unit) {
+private fun RawCaptureTypeSections(type: RawCaptureType, settings: RawSettings, defaultPhotoQuality: Int?, onChange: (RawSettings) -> Unit) {
     RawStepSection.entries.forEach { section ->
         RawPipelineSection(section, settings.pipeline(type)) { onChange(settings.withPipeline(type, it)) }
         SectionDivider()
     }
     when (type) {
-        RawCaptureType.PHOTO -> RawPhotoOutputSection(settings.photoOutput)
+        RawCaptureType.PHOTO -> RawPhotoOutputSection(settings.photoOutput, defaultPhotoQuality) { onChange(settings.copy(photoOutput = it)) }
         RawCaptureType.VIDEO -> RawVideoOutputSections(settings.videoOutput)
     }
 }

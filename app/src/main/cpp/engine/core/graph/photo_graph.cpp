@@ -3,10 +3,13 @@
 #include <array>
 #include <span>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "core/graph/photo_passes.h"
 #include "core/graph/tile_batches.h"
 #include "shaders/photo_develop.h"
+#include "shaders/photo_develop_ycbcr.h"
 #include "shaders/photo_mosaic.h"
 
 namespace tenbitrec::engine {
@@ -16,7 +19,32 @@ constexpr std::array kMosaicBindings{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                      VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                      VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
 constexpr std::array kDevelopBindings{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-constexpr std::uint32_t kCfaPatterns = 4;
+// The values of the kernels' specialization constants.
+constexpr std::array<std::uint32_t, 1> kMosaicVariants{4};          // RAW packing
+constexpr std::array<std::uint32_t, 1> kDevelopVariants{4};         // CFA pattern
+constexpr std::array<std::uint32_t, 2> kDevelopYcbcrVariants{4, 3}; // CFA pattern, chroma location
+
+// The order photo_mosaic.slang numbers them in.
+std::uint32_t packingVariant(RawPacking packing) {
+    switch (packing) {
+    case RawPacking::Unpacked:
+        return 0;
+    case RawPacking::Raw10:
+        return 1;
+    case RawPacking::Raw12:
+        return 2;
+    case RawPacking::Raw14:
+        return 3;
+    }
+    std::unreachable();
+}
+
+std::uint32_t developVariant(CfaPattern pattern, const OutputDescription& output) {
+    const auto cfaPattern = static_cast<std::uint32_t>(pattern);
+    return output.format == OutputFormat::Rgb16
+               ? cfaPattern
+               : cfaPattern + kDevelopYcbcrVariants[0] * static_cast<std::uint32_t>(output.chromaLocation);
+}
 
 // A named section in GPU captures. Does nothing in release builds.
 void beginLabel(VkCommandBuffer commands, const char* name) {
@@ -70,53 +98,92 @@ void recordTiles(VkCommandBuffer commands, const KernelRun& run, PushConstants c
 
 } // namespace
 
-Result<PhotoResources> PhotoResources::create(const Device& device, const PhotoParameters& parameters) {
-    const VkDeviceSize pixels = VkDeviceSize{parameters.develop.dims[0]} * parameters.develop.dims[1];
+Result<PhotoWorkspace> PhotoWorkspace::create(const Device& device, const PhotoParameters& parameters) {
+    const VkDeviceSize pixels = VkDeviceSize{parameters.rawWidth} * parameters.rawHeight;
 #ifdef ENGINE_FP32_MOSAIC
     constexpr VkDeviceSize kMosaicBytes = 4;
 #else
     constexpr VkDeviceSize kMosaicBytes = 2;
 #endif
-    const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    auto raw = Buffer::create(device, pixels * 2, storage, BufferAccess::CpuWrites, "RAW input");
-    auto upload = Buffer::create(device, std::span(parameters.shading.texels).size_bytes(),
+    const ShadingTexture& texture = parameters.shading;
+    auto upload = Buffer::create(device, std::span(texture.texels).size_bytes(),
                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferAccess::CpuWrites, "shading upload");
-    auto shading =
-        SampledImage::create(device, parameters.shading.width, parameters.shading.height, "shading map");
-    auto mosaic = Buffer::create(device, pixels * kMosaicBytes, storage, BufferAccess::GpuOnly, "mosaic");
-    auto developed = Buffer::create(device, pixels * kOutputPixelBytes, storage, BufferAccess::CpuReads,
-                                    "developed image");
-    for (const auto* buffer : {&raw, &upload, &mosaic, &developed}) {
-        if (!*buffer) {
-            return std::unexpected(buffer->error());
-        }
+    if (!upload) {
+        return std::unexpected(upload.error());
     }
+    auto shading = SampledImage::create(device, texture.width, texture.height, "shading map");
     if (!shading) {
         return std::unexpected(shading.error());
     }
-    return PhotoResources{std::move(*raw), std::move(*upload), std::move(*shading), std::move(*mosaic),
-                          std::move(*developed)};
+    auto mosaic = Buffer::create(device, pixels * kMosaicBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                 BufferAccess::GpuOnly, "mosaic");
+    if (!mosaic) {
+        return std::unexpected(mosaic.error());
+    }
+    return PhotoWorkspace{.rawWidth = parameters.rawWidth,
+                          .rawHeight = parameters.rawHeight,
+                          .shadingWidth = texture.width,
+                          .shadingHeight = texture.height,
+                          .shadingUpload = std::move(*upload),
+                          .shading = std::move(*shading),
+                          .mosaic = std::move(*mosaic)};
 }
 
-Result<PhotoGraph> PhotoGraph::create(const Device& device, VkPipelineCache cache) {
+bool PhotoWorkspace::fits(const PhotoParameters& parameters) const {
+    return rawWidth == parameters.rawWidth && rawHeight == parameters.rawHeight &&
+           shadingWidth == parameters.shading.width && shadingHeight == parameters.shading.height;
+}
+
+Result<PhotoGraph> PhotoGraph::create(const Device& device, VkPipelineCache cache,
+                                      std::span<const PhotoKind> kinds) {
+    std::vector<std::uint32_t> mosaicWanted;
+    std::vector<std::uint32_t> developWanted;
+    std::vector<std::uint32_t> ycbcrWanted;
+    for (const PhotoKind& kind : kinds) {
+        mosaicWanted.push_back(packingVariant(kind.packing));
+        const bool isRgb = kind.output.format == OutputFormat::Rgb16;
+        (isRgb ? developWanted : ycbcrWanted).push_back(developVariant(kind.cfaPattern, kind.output));
+    }
+    // An empty list means every variant, so a kernel that none of the kinds uses is left out.
+    const bool needsRgb = kinds.empty() || !developWanted.empty();
+    const bool needsYcbcr = kinds.empty() || !ycbcrWanted.empty();
     auto mosaic = ComputeKernel::create(device, cache,
                                         {.name = "photo_mosaic",
                                          .spirv = kPhotoMosaicSpirv,
                                          .bindings = kMosaicBindings,
-                                         .pushConstantSize = sizeof(MosaicPushConstants)});
+                                         .pushConstantSize = sizeof(MosaicPushConstants),
+                                         .variantCounts = kMosaicVariants,
+                                         .wanted = mosaicWanted});
     if (!mosaic) {
         return std::unexpected(mosaic.error());
     }
-    auto develop = ComputeKernel::create(device, cache,
-                                         {.name = "photo_develop",
-                                          .spirv = kPhotoDevelopSpirv,
-                                          .bindings = kDevelopBindings,
-                                          .pushConstantSize = sizeof(DevelopPushConstants),
-                                          .variants = kCfaPatterns});
+    Result<ComputeKernel> develop{};
+    if (needsRgb) {
+        develop = ComputeKernel::create(device, cache,
+                                        {.name = "photo_develop",
+                                         .spirv = kPhotoDevelopSpirv,
+                                         .bindings = kDevelopBindings,
+                                         .pushConstantSize = sizeof(DevelopPushConstants),
+                                         .variantCounts = kDevelopVariants,
+                                         .wanted = developWanted});
+    }
     if (!develop) {
         return std::unexpected(develop.error());
     }
-    PhotoGraph graph(std::move(*mosaic), std::move(*develop));
+    Result<ComputeKernel> developYcbcr{};
+    if (needsYcbcr) {
+        developYcbcr = ComputeKernel::create(device, cache,
+                                             {.name = "photo_develop_ycbcr",
+                                              .spirv = kPhotoDevelopYcbcrSpirv,
+                                              .bindings = kDevelopBindings,
+                                              .pushConstantSize = sizeof(DevelopYcbcrPushConstants),
+                                              .variantCounts = kDevelopYcbcrVariants,
+                                              .wanted = ycbcrWanted});
+    }
+    if (!developYcbcr) {
+        return std::unexpected(developYcbcr.error());
+    }
+    PhotoGraph graph(std::move(*mosaic), std::move(*develop), std::move(*developYcbcr));
     return graph.createDescriptors(device).transform([&graph] { return std::move(graph); });
 }
 
@@ -149,7 +216,9 @@ Result<void> PhotoGraph::createDescriptors(const Device& device) {
     }
     descriptorPool_ = DescriptorPool(device.get(), pool);
 
-    const std::array layouts{mosaicKernel_.setLayout(), developKernel_.setLayout()};
+    const std::array layouts{mosaicKernel_.setLayout(), developKernel_.isEmpty()
+                                                            ? developYcbcrKernel_.setLayout()
+                                                            : developKernel_.setLayout()};
     const VkDescriptorSetAllocateInfo allocateInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                                    .descriptorPool = pool,
                                                    .descriptorSetCount =
@@ -165,15 +234,16 @@ Result<void> PhotoGraph::createDescriptors(const Device& device) {
     return {};
 }
 
-void PhotoGraph::bindResources(const Device& device, const PhotoResources& resources) const {
+void PhotoGraph::bindResources(const Device& device, const PhotoWorkspace& workspace, const Buffer& raw,
+                               const Buffer& developed) const {
     const auto wholeBuffer = [](const Buffer& buffer) {
         return VkDescriptorBufferInfo{.buffer = buffer.get(), .range = VK_WHOLE_SIZE};
     };
-    const VkDescriptorBufferInfo raw = wholeBuffer(resources.raw);
-    const VkDescriptorBufferInfo mosaic = wholeBuffer(resources.mosaic);
-    const VkDescriptorBufferInfo developed = wholeBuffer(resources.developed);
+    const VkDescriptorBufferInfo rawInfo = wholeBuffer(raw);
+    const VkDescriptorBufferInfo mosaicInfo = wholeBuffer(workspace.mosaic);
+    const VkDescriptorBufferInfo developedInfo = wholeBuffer(developed);
     const VkDescriptorImageInfo shading{.sampler = sampler_.get(),
-                                        .imageView = resources.shading.view(),
+                                        .imageView = workspace.shading.view(),
                                         .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
     const auto bufferWrite = [](VkDescriptorSet set, std::uint32_t binding,
@@ -185,26 +255,32 @@ void PhotoGraph::bindResources(const Device& device, const PhotoResources& resou
                                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                     .pBufferInfo = &info};
     };
-    const std::array writes{bufferWrite(mosaicSet_, 0, raw),
+    const std::array writes{bufferWrite(mosaicSet_, 0, rawInfo),
                             VkWriteDescriptorSet{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                                  .dstSet = mosaicSet_,
                                                  .dstBinding = 1,
                                                  .descriptorCount = 1,
                                                  .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                  .pImageInfo = &shading},
-                            bufferWrite(mosaicSet_, 2, mosaic), bufferWrite(developSet_, 0, mosaic),
-                            bufferWrite(developSet_, 1, developed)};
+                            bufferWrite(mosaicSet_, 2, mosaicInfo), bufferWrite(developSet_, 0, mosaicInfo),
+                            bufferWrite(developSet_, 1, developedInfo)};
     vkUpdateDescriptorSets(device.get(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
                            nullptr);
 }
 
-Result<void> PhotoGraph::run(const Device& device, CommandQueue& queue, const PhotoResources& resources,
-                             const PhotoParameters& parameters) {
-    bindResources(device, resources);
-    const auto batches = tileBatches(parameters.develop.dims[0], parameters.develop.dims[1]);
-    const KernelRun mosaicRun{"photo_mosaic", mosaicKernel_, mosaicSet_, 0};
-    const KernelRun developRun{"photo_develop", developKernel_, developSet_,
-                               static_cast<std::uint32_t>(parameters.cfaPattern)};
+Result<void> PhotoGraph::run(const Device& device, CommandQueue& queue, const PhotoWorkspace& workspace,
+                             const Buffer& raw, const Buffer& developed, const PhotoParameters& parameters) {
+    const bool isRgb = parameters.output.format == OutputFormat::Rgb16;
+    const KernelRun mosaicRun{"photo_mosaic", mosaicKernel_, mosaicSet_, packingVariant(parameters.packing)};
+    const KernelRun developRun{isRgb ? "photo_develop" : "photo_develop_ycbcr",
+                               isRgb ? developKernel_ : developYcbcrKernel_, developSet_,
+                               developVariant(parameters.cfaPattern, parameters.output)};
+    if (!mosaicRun.kernel.has(mosaicRun.variant) || !developRun.kernel.has(developRun.variant)) {
+        return fail(ErrorCode::Unsupported, "The engine wasn't started for this kind of photo");
+    }
+    bindResources(device, workspace, raw, developed);
+    const auto mosaicBatches = tileBatches(parameters.rawWidth, parameters.rawHeight);
+    const auto developBatches = tileBatches(parameters.width, parameters.height);
 
     Result<void> recorded{};
     const auto submitBatch = [&queue, &recorded](const auto& record) {
@@ -216,24 +292,27 @@ Result<void> PhotoGraph::run(const Device& device, CommandQueue& queue, const Ph
         record(*commands);
         recorded = queue.submit(*commands);
     };
-    for (std::size_t i = 0; i < batches.size() && recorded; ++i) {
+    for (std::size_t i = 0; i < mosaicBatches.size() && recorded; ++i) {
         submitBatch([&](VkCommandBuffer commands) {
             if (i == 0) {
-                resources.shading.recordUpload(commands, resources.shadingUpload);
+                workspace.shading.recordUpload(commands, workspace.shadingUpload);
             }
-            recordTiles(commands, mosaicRun, parameters.mosaic, batches[i]);
+            recordTiles(commands, mosaicRun, parameters.mosaic, mosaicBatches[i]);
         });
     }
-    for (std::size_t i = 0; i < batches.size() && recorded; ++i) {
+    for (std::size_t i = 0; i < developBatches.size() && recorded; ++i) {
         submitBatch([&](VkCommandBuffer commands) {
             if (i == 0) {
-                bufferBarrier(commands, resources.mosaic, VK_ACCESS_SHADER_READ_BIT,
+                bufferBarrier(commands, workspace.mosaic, VK_ACCESS_SHADER_READ_BIT,
                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
             }
-            recordTiles(commands, developRun, parameters.develop, batches[i]);
-            if (i + 1 == batches.size()) {
-                bufferBarrier(commands, resources.developed, VK_ACCESS_HOST_READ_BIT,
-                              VK_PIPELINE_STAGE_HOST_BIT);
+            std::visit(
+                [&](const auto& constants) {
+                    recordTiles(commands, developRun, constants, developBatches[i]);
+                },
+                parameters.develop);
+            if (i + 1 == developBatches.size()) {
+                bufferBarrier(commands, developed, VK_ACCESS_HOST_READ_BIT, VK_PIPELINE_STAGE_HOST_BIT);
             }
         });
     }

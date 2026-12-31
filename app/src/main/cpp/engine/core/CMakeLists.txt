@@ -2,6 +2,7 @@
 find_package(Threads REQUIRED)
 
 add_library(engine_core STATIC
+    calibration/frame_measurement.cpp
     color/color_temperature.cpp
     color/color_transform.cpp
     color/shading_texture.cpp
@@ -9,6 +10,7 @@ add_library(engine_core STATIC
     graph/photo_graph.cpp
     graph/photo_parameters.cpp
     photo_developer.cpp
+    photo_memory.cpp
     pipeline_test.cpp
     vulkan/buffer.cpp
     vulkan/command_queue.cpp

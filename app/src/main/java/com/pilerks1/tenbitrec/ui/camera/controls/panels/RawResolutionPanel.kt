@@ -33,7 +33,7 @@ internal fun RawResolutionPanel(
     enabled: Boolean,
     onSetFps: (Int) -> Unit
 ) {
-    val size = camera.stream.rawSize
+    val size = camera.photoSize
     SliderPanelLayout(
         axis = axis,
         actionCount = 2,

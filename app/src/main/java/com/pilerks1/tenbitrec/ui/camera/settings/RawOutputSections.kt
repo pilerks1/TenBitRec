@@ -6,25 +6,25 @@ import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.RawPhotoOutput
 import com.pilerks1.tenbitrec.camera.model.RawVideoOutput
 import com.pilerks1.tenbitrec.ui.ChoiceRow
+import kotlin.math.roundToInt
 
-/** Grayed until the photo encoder exists. */
+/** [defaultQuality] is what the phone's encoder uses until the user chooses one. */
 @Composable
-internal fun RawPhotoOutputSection(output: RawPhotoOutput) {
+internal fun RawPhotoOutputSection(output: RawPhotoOutput, defaultQuality: Int?, onChange: (RawPhotoOutput) -> Unit) {
+    val quality = output.quality ?: defaultQuality
     SectionTitle(stringResource(R.string.ui_output))
     FixedChoiceRow(stringResource(R.string.ui_format), output.format)
     FixedChoiceRow(stringResource(R.string.ui_bit_depth), "${output.bitDepth}-bit")
     HdrSettingsSliderRow(
         label = stringResource(R.string.ui_quality),
-        valueText = output.quality.toString(),
-        progress = output.quality / 100f,
-        onProgressChange = {},
-        enabled = false
+        valueText = quality?.toString() ?: stringResource(R.string.ui_auto),
+        progress = (quality ?: 100) / 100f,
+        onProgressChange = { onChange(output.copy(quality = (it * 100).roundToInt().coerceIn(RawPhotoOutput.QUALITY_RANGE))) }
     )
     HdrSettingsSwitchRow(
         label = stringResource(R.string.ui_save_dng),
         checked = output.saveDng,
-        onCheckedChange = {},
-        enabled = false
+        onCheckedChange = { onChange(output.copy(saveDng = it)) }
     )
 }
 

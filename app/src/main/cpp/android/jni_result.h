@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <exception>
 #include <new>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -26,6 +27,9 @@ enum class Status : jint {
 };
 
 Status statusOf(ErrorCode code);
+
+// What Kotlin packed into a direct buffer. Empty when it isn't one, or is smaller than size.
+std::optional<std::span<const std::byte>> bytesOf(JNIEnv* env, jobject buffer, jint size);
 
 // Packs the message and returns the status, or BufferTooSmall when it doesn't fit.
 Status failWith(Status status, std::string_view message, std::span<std::byte> buffer);

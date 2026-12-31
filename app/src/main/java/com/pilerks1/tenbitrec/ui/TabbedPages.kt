@@ -34,7 +34,7 @@ internal fun TabbedPages(
                     selected = index == selectedTab,
                     onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                     modifier = Modifier.height(HeadingDimensions.tabHeight),
-                    text = { Text(title) }
+                    text = { Text(title, softWrap = false) }
                 )
             }
         }

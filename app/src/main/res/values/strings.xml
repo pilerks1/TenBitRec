@@ -17,9 +17,14 @@
     <string name="issue_preset_folder">The preset folder is unavailable. The current recording folder was kept</string>
     <string name="issue_compatibility_scan">Could not complete the compatibility scan</string>
     <string name="issue_compatibility_cache">The saved compatibility report could not be read</string>
+    <string name="issue_camera_dump">The camera dump could not be saved</string>
     <string name="issue_capability_query">Some camera capability information could not be read</string>
     <string name="issue_raw_photo">The photo could not be saved</string>
-    <string name="issue_engine_unavailable">The RAW engine could not be checked on this device</string>
+    <string name="issue_raw_processing">The photo could not be developed</string>
+    <string name="issue_gpu_device_lost">The graphics processor was reset and a photo was lost</string>
+    <string name="issue_raw_background">Android stopped background photo processing. Keep the app open until photos are saved</string>
+    <string name="issue_calibration">The sensor calibration could not be read or saved</string>
+    <string name="issue_engine_unavailable">The RAW engine could not start on this device</string>
     <string name="issue_telemetry">Some device statistics could not be updated</string>
     <string name="issue_crash">TenBitRec closed unexpectedly. Details are available in Errors and Diagnostics</string>
     <string name="diagnostics_title">Errors and Diagnostics</string>
@@ -76,6 +81,8 @@
     <string name="ui_camerax">CameraX</string>
     <string name="ui_camera2">Camera2</string>
     <string name="ui_raw">RAW</string>
+    <string name="ui_export_camera_dump">Save Camera Dump</string>
+    <string name="ui_gpu">GPU</string>
     <string name="ui_aspect_ratio">Aspect Ratio</string>
     <string name="ui_video_codec">Video Codec</string>
     <string name="ui_stabilization">Stabilization</string>
@@ -170,6 +177,8 @@
     <string name="ui_raw_needs_arm64">RAW mode needs a 64-bit Arm processor</string>
     <string name="ui_raw_needs_back_camera">RAW mode needs a back camera</string>
     <string name="ui_raw_needs_raw_stream">This camera does not provide RAW images</string>
+    <string name="ui_raw_needs_photo_encoder">RAW mode needs a hardware HEIC encoder that takes full-size photos</string>
+    <string name="ui_raw_needs_gpu">This phone\'s graphics processor cannot develop RAW photos</string>
     <string name="ui_post_raw_sensitivity_boost">Post-RAW Sensitivity Boost</string>
     <string name="ui_shutter_speed">Shutter Speed</string>
     <string name="ui_exposure_compensation">Exposure Compensation</string>
@@ -195,4 +204,43 @@
     <string name="ui_key_conditional">AE boost available, depending on light</string>
     <string name="ui_key_stabilization_preview_video">Preview and video recording stabilized</string>
     <string name="ui_key_stabilization_video">Video recording stabilized, phone decides preview stabilization</string>
+    <string name="notification_channel_photos">Photo Processing</string>
+    <plurals name="notification_saving_photos">
+        <item quantity="one">Saving %d photo</item>
+        <item quantity="other">Saving %d photos</item>
+    </plurals>
+    <string name="calibration_title">Sensor Calibration</string>
+    <string name="calibration_intro">RAW mode works without this, but its results are less accurate: brightness at high ISO, shadows, and the noise data in DNGs. The calibration measures how this phone\'s camera really behaves.\n\nThere are two short steps. First cover the back camera, then prop the phone up facing a plain wall. The app switches to RAW mode, changes ISO and shutter speed by itself, and saves no photos.\n\nYou can also do this later with the refresh button in Device Compatibility</string>
+    <string name="calibration_cover_title">Step 1: Cover the Camera</string>
+    <string name="calibration_cover">Cover the back camera completely, so no light gets in. Laying the phone on its back on a dark, flat surface works well. Then tap Start</string>
+    <string name="calibration_wall_title">Step 2: Face a Plain Wall</string>
+    <string name="calibration_wall">Prop the phone up so the back camera faces a plain, evenly lit wall and nothing else. Keep the light the same, with no moving shadows. Then tap Start and let go of the phone</string>
+    <string name="calibration_measuring_title">Measuring</string>
+    <string name="calibration_keep_covered">Keep the camera covered</string>
+    <string name="calibration_keep_still">Do not touch the phone or change the light</string>
+    <string name="calibration_done_title">Calibration Complete</string>
+    <string name="calibration_done">Dynamic range at each ISO, in stops. Total goes down to where shadow detail is lost, and Clean to where shadows still look clean. Above and Below are the stops on each side of middle grey</string>
+    <string name="calibration_total">Total</string>
+    <string name="calibration_clean">Clean</string>
+    <string name="calibration_above">Above</string>
+    <string name="calibration_below">Below</string>
+    <string name="calibration_approximate">These values are approximate, because direct measurements differed from the noise model by more than 10%</string>
+    <string name="calibration_not_linear">Brightness did not follow the shutter speed exactly on this camera</string>
+    <plurals name="calibration_hot_pixels">
+        <item quantity="one">%d hot pixel found</item>
+        <item quantity="other">%d hot pixels found</item>
+    </plurals>
+    <string name="calibration_continue">Continue</string>
+    <string name="calibration_start">Start</string>
+    <string name="calibration_finish">Done</string>
+    <string name="calibration_not_now">Not Now</string>
+    <string name="calibration_not_dark">Light reached the camera. Cover it completely and try again</string>
+    <string name="calibration_too_bright">The wall is too bright for this flickering light. Dim the light or use daylight, and try again</string>
+    <string name="calibration_too_dark">The wall is too dark. Add light and try again</string>
+    <string name="calibration_uneven">The wall is not lit evenly enough. Choose another spot and try again</string>
+    <string name="calibration_unsteady">The phone moved or the light changed. Keep both still and try again</string>
+    <string name="calibration_failed">The measurement was interrupted. Try again</string>
+    <string name="calibration_offer">The compatibility check is up to date. Do you also want to redo the RAW sensor calibration? A saved one stays in use until the new one is finished</string>
+    <string name="calibration_calibrate">Calibrate</string>
+    <string name="calibration_never">Not calibrated. Brightness at high ISO, shadows and DNG noise data are less accurate</string>
 </resources>

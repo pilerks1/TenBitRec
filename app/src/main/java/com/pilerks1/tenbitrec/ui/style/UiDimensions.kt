@@ -44,6 +44,14 @@ internal object CompatibilityDimensions {
     val keySymbolWidth = 32.dp
 }
 
+/** The sensor calibration's card over the preview. */
+internal object CalibrationDimensions {
+    val screenPadding = 16.dp
+    val cardMaxWidth = 480.dp
+    val cardPadding = 20.dp
+    val gap = 12.dp
+}
+
 /** Existing UI dimensions, grouped by their visual purpose. */
 internal object DiagnosticsDimensions {
     val screenPadding = 16.dp

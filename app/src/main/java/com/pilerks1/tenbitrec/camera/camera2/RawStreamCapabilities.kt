@@ -3,6 +3,7 @@ package com.pilerks1.tenbitrec.camera.camera2
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.params.StreamConfigurationMap
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -36,28 +37,29 @@ data class RawStreamCapabilities(
             val rawSize = streams.getOutputSizes(ImageFormat.RAW_SENSOR).orEmpty().maxByOrNull { it.pixels } ?: return null
             val whiteLevel = metadata[CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL] ?: return null
             if (format != RawFormat.UNPACKED && (Int.SIZE_BITS - whiteLevel.countLeadingZeroBits() != format.bits ||
-                    rawSize !in streams.getOutputSizes(format.imageFormat).orEmpty())) return null
+                    rawSize !in streams.getOutputSizes(imageFormat(format)).orEmpty())) return null
             val previewSize = previewSize(streams) ?: return null
-            val slowestFrame = maxOf(
-                streams.getOutputMinFrameDuration(format.imageFormat, rawSize),
-                streams.getOutputMinFrameDuration(SurfaceHolder::class.java, previewSize)
-            )
             return RawStreamCapabilities(
                 format = format,
                 rawSize = rawSize,
                 previewSize = previewSize,
-                maxFps = maxFps(slowestFrame),
+                maxFps = maxFps(streams, imageFormat(format), rawSize, previewSize),
                 sensorOrientation = metadata[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0
             )
         }
 
-        private val RawFormat.imageFormat: Int
-            get() = when (this) {
-                RawFormat.RAW10 -> ImageFormat.RAW10
-                RawFormat.RAW12 -> ImageFormat.RAW12
-                RawFormat.RAW14 -> RAW14
-                RawFormat.UNPACKED -> ImageFormat.RAW_SENSOR
-            }
+        fun imageFormat(format: RawFormat): Int = when (format) {
+            RawFormat.RAW10 -> ImageFormat.RAW10
+            RawFormat.RAW12 -> ImageFormat.RAW12
+            RawFormat.RAW14 -> RAW14
+            RawFormat.UNPACKED -> ImageFormat.RAW_SENSOR
+        }
+
+        /** The fastest rate of a RAW stream, beside a [preview] when there is one. */
+        fun maxFps(streams: StreamConfigurationMap, format: Int, size: Size, preview: Size?): Int = maxFps(maxOf(
+            streams.getOutputMinFrameDuration(format, size),
+            preview?.let { streams.getOutputMinFrameDuration(SurfaceHolder::class.java, it) } ?: 0L
+        ))
 
         /** ImageFormat.RAW14, from Android 17. No earlier version lists a stream with it. */
         private const val RAW14 = 44
@@ -93,5 +95,17 @@ data class RawCamera(
     val capabilities: CameraCapabilities,
     val stream: RawStreamCapabilities,
     /** The preview's dynamic ranges as the camera lists them. Opening it may rule some out. */
-    val previewRanges: List<PreviewDynamicRange>
-)
+    val previewRanges: List<PreviewDynamicRange>,
+    /** The size of a photo, and what its width and height are multiples of. The photo encoder decides both. */
+    val photoSize: Size,
+    val photoAlignment: Size,
+    /** The photo encoder's own quality, from 0 to 100; null when Android doesn't say. */
+    val defaultPhotoQuality: Int?
+) {
+    /** The ISO slider ends where the RAW stops following it, when the calibration found that below the analog limit. */
+    fun withGainLimit(iso: Int): RawCamera {
+        val range = capabilities.isoRange ?: return this
+        val limit = iso.coerceIn(range.lower, range.upper)
+        return copy(capabilities = capabilities.copy(isoRange = Range(range.lower, limit), raw = capabilities.raw?.copy(analogIsoLimit = limit)))
+    }
+}

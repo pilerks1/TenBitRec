@@ -1,6 +1,6 @@
 # Engine and Desktop App
 
-Status: current. What exists: the C++/Vulkan engine core, its Slang shaders for one photo in BT.709 SDR, and a Windows desktop app that turns DNGs into PNGs with them. The Android app contains the engine but so far only checks the GPU with it ([engine-android.md](engine-android.md)). What comes next (the RAW camera, video, HDR curves, denoise) is in [plan/raw/design.md](plan/raw/design.md).
+Status: current. What exists: the C++/Vulkan engine core, its Slang shaders for one photo in BT.709 SDR, as RGB or as the Y'CbCr an encoder takes, and a Windows desktop app that turns DNGs into PNGs with them. The Android app runs the same engine beside its RAW camera ([engine-android.md](engine-android.md)). What comes next (the RAW camera, video, HDR curves, denoise) is in [plan/raw/design.md](plan/raw/design.md).
 
 The desktop app exists so that shaders can be written, debugged and judged on a PC. It runs the same `core/` and `shaders/` as the phone.
 
@@ -14,12 +14,14 @@ The engine is built by two CMake projects, the desktop app's and the Android app
 | --- | --- |
 | `core/` | Portable C++, namespace `tenbitrec::engine`. No Android, JNI or Windows headers |
 | `core/contract/` | What the engine takes and returns: `SensorProfile`, `FrameDescriptor`, `CaptureSet`, `DevelopRequest`, `DevelopedImage` |
+| `core/calibration/` | Measures the noise, levels and hot pixels of two equal frames, on the CPU ([calibration.md](calibration.md)) |
 | `core/color/` | CPU color math in double precision: color temperature, the DNG color transform, the shading texture |
 | `core/graph/` | The pass declaration, the photo graph, its push constants and tiles |
 | `core/vulkan/` | Device choice, the description of a GPU, and move-only wrappers for Vulkan objects |
 | `core/engine.*`, `photo_developer.*` | The worker thread and its job queue; one photo on one Vulkan device |
+| `core/photo_buffer.h`, `photo_memory.*` | The memory for photos' pixels, lent out and reused |
 | `core/pipeline_test.*` | Builds every shader pipeline once, for the Android app's compatibility report |
-| `shaders/` | One Slang module per pass, and the two kernels that call them |
+| `shaders/` | One Slang module per pass, and the kernels that call them |
 | `cmake/` | Pinned dependencies, compiler flags, the shader build step |
 
 **`desktop/`** at the repository root: the desktop app, for PCs only.
@@ -58,24 +60,30 @@ The result is `desktop\build\<preset>\harness.exe`. It is linked statically, so 
 
 Edit a `.slang` file in `engine/shaders/`, build again, and process a photo. Slang compiles during the build, never at run time.
 
-A new pass is a new module, one `.slang` file named after it, plus two edits: its entry in `core/graph/photo_passes.h` and its call in the kernel that runs it (`photo_mosaic.slang` for work on the mosaic, `photo_develop.slang` from demosaic on). The entry declares what the pass takes and produces, and the build fails when neighboring passes don't fit. A value from the CPU goes into the kernel's push constants, declared in both the `.slang` file and `core/graph/push_constants.h`.
+A new pass is a new module, one `.slang` file named after it, plus two edits: its entry in `core/graph/photo_passes.h` and its call in the kernel that runs it (`photo_mosaic.slang` for work on the mosaic, `photo_develop.slang` and `photo_develop_ycbcr.slang` from demosaic on; what both do to each pixel after the demosaic is in `develop_color.slang`). The entry declares what the pass takes and produces, and the build fails when neighboring passes don't fit. A value from the CPU goes into the kernel's push constants, declared in both the `.slang` file and `core/graph/push_constants.h`.
 
 ## From RAW to finished image
 
 ### Input
 
-A `CaptureSet` holds a `SensorProfile` and its frames. Each frame has 16-bit pixels without row padding and a `FrameDescriptor`: even width and height, black levels, white level, neutral, and an optional lens shading map. The engine develops the set's reference frame. `DevelopRequest` holds the grey point, with the meaning and range of the app's `GammaSettings.aeGreyPoint`.
+A `CaptureSet` holds a `SensorProfile` and its frames. Each frame has pixels without row padding, and a `FrameDescriptor`: even width and height, black levels, white level, neutral, digital gain, and an optional lens shading map and crop. It also carries the noise model, green split and hot pixels, for passes that don't exist yet. The pixels are 16-bit or in Android's RAW10, RAW12 or RAW14 (`RawPacking`), which the shader reads directly. The engine develops the set's reference frame.
+
+`DevelopRequest` holds:
+
+- the grey point, with the meaning and range of the app's `GammaSettings.aeGreyPoint`
+- whether to use the sensor profile's static levels instead of the frame's own, to correct lens shading, and to clamp highlights
+- the output: 16-bit RGB, or NV12 (8-bit full-range BT.709 Y'CbCr 4:2:0) with the place of its color samples: left, center or top left
 
 Values per photosite are always in **quad order**, `[p00, p10, p01, p11]`: x first, within each 2×2 quad. `CfaPattern` numbers say where red is in the quad: bit 0 is its column, bit 1 its row.
 
 ### CPU math, once per photo
 
 - **Neutral.** Scaled so its green (the geometric mean of both greens) is 1. The white balance and the color matrix both use this one value. A missing or damaged neutral fails the photo; it never falls back to 1, 1, 1.
-- **Shading texture.** The shading map times the white balance gains, uploaded as a small `RGBA16F` texture in quad order. Without a map it is 1×1 and holds the white balance alone, so the shader has one path. Outside the map the edge gains apply.
+- **Shading texture.** The shading map times the white balance gains, uploaded as a small `RGBA16F` texture in quad order. Without a map, or with the correction off, it is 1×1 and holds the white balance alone, so the shader has one path. Outside the map the edge gains apply.
 - **Color transform.** White-balanced camera RGB to linear BT.709, by the DNG 1.6 color model:
   - The scene's white point comes from the neutral by iteration, its temperature by Robertson's method. Calibration, color and forward matrices are each blended linearly in 1 / temperature.
   - The forward matrices are used when present, scaled so that white is exactly D50, then adapted to D65. Otherwise the inverted color matrix is used, adapted from the scene's white to D65. Both adaptations are Bradford.
-  - The exposure scale, 0.18 divided by the grey point, is multiplied in.
+  - The exposure scale, 0.18 divided by the grey point and times the digital gain, is multiplied in.
   - Neutral input must come out neutral, or the photo fails.
   - **Fallbacks:** with two calibrations whose light sources are unknown or have the same temperature, only calibration 1 is used. With one forward matrix, it serves every temperature.
 
@@ -83,21 +91,23 @@ Values per photosite are always in **quad order**, `[p00, p10, p01, p11]`: x fir
 
 | Stage | Module | Does |
 | --- | --- | --- |
-| `1.1` | `unpack_normalize` | Reads 16-bit RAW, subtracts black, divides by the range. Values below black stay negative |
+| `1.1` | `unpack_normalize` | Reads 16-bit RAW, RAW10, RAW12 or RAW14, subtracts black, divides by the range. Values below black stay negative |
 | `1.5`–`1.6` | `lens_shading` | One bilinear texture read per quad, at its middle, gives the shading and white balance gains |
-| `1.8` | `neutral_clamp` | Clamps all four photosites to the quad's lowest clip level, so highlights where only some channels clipped stay neutral instead of magenta. This gives up unclipped red and blue detail above that level |
-| `2.1` | `demosaic_mhc` | Malvar–He–Cutler, a 5×5 kernel (halo 2). Signed, not limited to 1 |
+| `1.8` | `neutral_clamp` | Clamps all four photosites to the quad's lowest clip level, so highlights where only some channels clipped stay neutral instead of magenta. This gives up unclipped red and blue detail above that level. Turned off, the clip level is set out of reach |
+| `2.1` | `demosaic_mhc` | Malvar–He–Cutler, a 5×5 kernel (halo 2). Signed, not limited to 1. `demosaic_mhc_block` runs it for NV12, whose color samples also need pixels outside the thread's own |
 | `3.1` | `color_matrix` | The 3×3 matrix from the CPU |
 | `4.1` | `gamut_pull_in` | Moves colors outside BT.709 toward grey of the same luminance until no channel is negative, then clips at 1 |
 | `5.1` | `bt709_curve` | The BT.709 OETF, computed directly, without a table |
+| `6.1` | `ycbcr_420` | NV12 only: the BT.709 matrix, full range, rounded to 8 bits. The color samples are averaged around the place the request names: 2×2 for center, `[1, 2, 1]` across and both rows for left, `[1, 2, 1]` both ways for top left. The image's edge pixels repeat outside it |
 
-Stage numbers follow [plan/raw/color.md](plan/raw/color.md), which also has the stages between them that don't exist yet. `pass.h` defines the image type between passes: RAW, mosaic, camera linear, working linear, display linear, display. The linear types are signed and may exceed 1; no pass before `4.1` clips, except the neutral clamp.
+Stage numbers follow [plan/raw/color.md](plan/raw/color.md), which also has the stages between them that don't exist yet. `pass.h` defines the image type between passes: RAW, mosaic, camera linear, working linear, display linear, display, Y'CbCr. The linear types are signed and may exceed 1; no pass before `4.1` clips, except the neutral clamp.
 
 ### Two dispatches
 
-- **`photo_mosaic`** runs `1.1` to `1.8` and writes a full-size mosaic buffer. Its values are per photosite, so it has no CFA variants.
+- **`photo_mosaic`** runs `1.1` to `1.8` and writes a full-size mosaic buffer. Its values are per photosite, so it has no CFA variants. The RAW packing is a specialization constant.
 - **`photo_develop`** runs `2.1` to `5.1` and writes packed 16-bit RGB, 6 bytes per pixel. The CFA pattern is a specialization constant, with one pipeline for each of the four.
-- One thread handles one 2×2 quad; a group is 16×8 threads, 32×16 pixels. The demosaic reads each of the quad's 24 neighboring samples once, in 14 loads, and shares them between the four pixels. Quads at the image edge mirror without repeating the edge photosite, which keeps the Bayer phase.
+- **`photo_develop_ycbcr`** takes its place for NV12 and runs `2.1` to `6.1`. The CFA pattern and the color sample's place are specialization constants. One thread handles 4×2 pixels, because the baseline has no 8-bit storage and so whole 32-bit words are written. Rows are a multiple of 4 bytes long.
+- In the other two, one thread handles one 2×2 quad. A group always covers 32×16 pixels. The demosaic reads each of the quad's 24 neighboring samples once, in 14 loads, and shares them between the four pixels. Quads at the image edge mirror without repeating the edge photosite, which keeps the Bayer phase.
 - Both cover the image in 512×512 tiles, all mosaic tiles first. The mosaic is full size (about 25 MB at 12 MP), so no tile recomputes its neighbors. One buffer barrier lies between the two dispatches, and another makes the output readable by the CPU.
 - A submission holds 8 tiles, so none runs long enough to hit the driver's GPU timeout.
 
@@ -109,11 +119,12 @@ Stage numbers follow [plan/raw/color.md](plan/raw/color.md), which also has the 
 
 ## Engine and Vulkan
 
-- **Thread.** `Engine` has one worker thread, which owns the Vulkan queue and takes photos in order. `develop` returns a future. Destroying the engine finishes the current photo and drops the waiting ones.
+- **Thread.** `Engine` has one worker thread, which owns the Vulkan queue and takes photos in order. `develop` calls back on that thread, exactly once per photo. Destroying the engine finishes the current photo and fails the waiting ones.
+- **Photo memory.** `takeBuffer` lends memory for a frame's pixels, and the finished image comes in the same kind (`PhotoBuffer`). The GPU works in it directly and the CPU reads it fast, so nothing is copied in between. A buffer goes back to the pool when it is destroyed, on any thread. The pool keeps up to four for the next photo. The mosaic and the shading map are kept from photo to photo while the size stays the same.
 - **Baseline.** Vulkan 1.1 with `storageBuffer16BitAccess`, `shaderFloat16` and `timelineSemaphore`. Only these features are enabled, on the PC too, so a shader that needs more fails validation here rather than on a phone. A discrete GPU is preferred; a GPU without the baseline is skipped.
 - **Loader and memory.** volk and Vulkan Memory Allocator, with no Vulkan prototypes linked. Buffers the CPU reads use cached memory.
-- **Pipelines** are created with the engine, so a photo compiles nothing. The pipeline cache is a file whose path the caller gives; an unusable file is replaced.
-- **Errors.** Everything that can fail returns `Result<T>`, a `std::expected` with an `ErrorCode` and a message for the user. After a lost device, or GPU work that takes over 30 seconds, that photo fails and the next one gets a new device.
+- **Pipelines** are created with the engine, so a photo compiles nothing. `EngineConfig.photoKinds` names the kinds of photo to expect (RAW packing, CFA pattern, output), and only their pipelines are built. The desktop app names none and gets all of them. The pipeline cache is a file whose path the caller gives; an unusable file is replaced.
+- **Errors.** Everything that can fail returns `Result<T>`, a `std::expected` with an `ErrorCode` and a message for the user. After a lost device, or GPU work that takes over 30 seconds, every photo that uses its memory fails. New ones are refused until all of that memory has been given back, because two Vulkan instances can't exist at once. Then the next photo gets a new device.
 - **Validation** is on in debug builds when the Khronos layer is installed; otherwise the log says that nothing is validated. The desktop app logs to standard error, the Android app to the system log.
 
 ## Build rules
@@ -157,6 +168,12 @@ With arguments it runs in the terminal and exits with 0 when every photo was dev
 It also prints what it read from the tags: size, CFA pattern, crop, levels, neutral, illuminants and shading map. A phone folder without a leading slash starts at the internal storage; one on an SD card needs its full path, as Open Phone Folder shows it.
 
 **Folders** are developed one photo after another, only the DNGs directly in them. A photo that fails doesn't stop the rest. An unplugged phone does.
+
+**To test the engine,** three more options, for the command line only:
+
+- `--raw <10, 12, 14 or 16>` packs the pixels like the phone's camera before the engine reads them. RAW10 drops the lowest bits of a deeper photo.
+- `--nv12 <left, center or top-left>` develops to NV12 and turns that back into RGB for the PNG.
+- `--skip <shading or highlights>` turns that step off.
 
 ### Getting a photo
 

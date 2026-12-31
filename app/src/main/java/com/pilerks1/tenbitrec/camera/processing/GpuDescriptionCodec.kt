@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
  * Constructor arguments are evaluated in order, so their order here is the layout.
  */
 internal object GpuDescriptionCodec {
-    private const val VERSION = 2
+    /** `kDescriptionVersion` in description_packer.cpp. */
+    const val VERSION = 3
 
     fun decodeDescription(buffer: ByteBuffer): GpuDescription = Reader(buffer).run {
         GpuDescription(
@@ -24,10 +25,17 @@ internal object GpuDescriptionCodec {
     }
 
     fun decodePipelineTest(buffer: ByteBuffer): PipelineTest = Reader(buffer).run {
-        PipelineTest(uint(), int(), int(), int(), int())
+        PipelineTest(uint(), int(), int())
     }
 
     fun decodeHandle(buffer: ByteBuffer): Long = Reader(buffer).long()
+
+    fun decodeNames(buffer: ByteBuffer): List<String> = Reader(buffer).run { list { text() } }
+
+    fun decodeImport(buffer: ByteBuffer): BufferImport = Reader(buffer).run { BufferImport(bool(), text()) }
+
+    /** As a hardware buffer, then by its address. */
+    fun decodeRawImport(buffer: ByteBuffer): Pair<BufferImport, BufferImport> = Reader(buffer).run { BufferImport(bool(), text()) to BufferImport(bool(), text()) }
 
     fun decodeMessage(buffer: ByteBuffer): String = Reader(buffer).text()
 

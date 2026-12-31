@@ -4,12 +4,12 @@ import android.util.Range
 import android.view.Surface
 import com.pilerks1.tenbitrec.camera.camera2.RawCamera
 import com.pilerks1.tenbitrec.camera.camera2.RawFrameRates
-import com.pilerks1.tenbitrec.camera.encoding.RawOutputCoordinator
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
 import com.pilerks1.tenbitrec.camera.model.CameraZoomState
 import com.pilerks1.tenbitrec.camera.model.CaptureMode
+import com.pilerks1.tenbitrec.camera.model.ChromaLocation
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostObservation
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
@@ -26,6 +26,8 @@ import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
 import com.pilerks1.tenbitrec.camera.model.Resolution
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
+import com.pilerks1.tenbitrec.camera.processing.RawPhotoMemory
+import com.pilerks1.tenbitrec.camera.processing.RawPhotoQueueState
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
 import com.pilerks1.tenbitrec.data.telemetry.CameraSample
 import com.pilerks1.tenbitrec.data.telemetry.StatsSnapshot
@@ -75,13 +77,17 @@ data class CameraUiState(
     val isRawModeOffered: Boolean = false,
     /** False grays record in RAW mode; only the UI testbed sets it until RAW recording exists. */
     val isRawRecordingAvailable: Boolean = false,
-    val photosInProgress: Int = 0,
+    val rawPhotoQueue: RawPhotoQueueState = RawPhotoQueueState(),
+    /** The calibration screen; null when it is closed. */
+    val calibration: CalibrationStep? = null,
     /** Photos taken since the screen opened; each one flashes the preview. */
     val photoCount: Int = 0,
     /** Confirmed by the opened camera; empty until RAW mode has opened it once. */
     val rawPreviewRanges: List<PreviewDynamicRange> = emptyList(),
     /** Null until the camera's metadata has been read. */
     val rawModeSupport: RawModeSupport? = null,
+    /** Where the phone's encoder puts its color samples. HEVC's default until the compatibility scan has found it. */
+    val photoChromaLocation: ChromaLocation = ChromaLocation.LEFT,
     val rawSettings: RawSettings = RawSettings(),
 
     // Settings / Configuration
@@ -155,6 +161,10 @@ data class CameraUiState(
     val cameraCapabilities: CameraCapabilities?
         get() = if (captureMode == CaptureMode.RAW) rawCamera?.capabilities else cameraXCapabilities
 
+    /** A phone that turns out not to run RAW mode keeps its first reason. */
+    fun withoutRawMode(reason: RawModeSupport.Unavailable): CameraUiState =
+        if (rawModeSupport is RawModeSupport.Unavailable) this else copy(rawModeSupport = reason)
+
     fun withManualControls(controls: ManualControlsState): CameraUiState =
         if (captureMode == CaptureMode.RAW) copy(rawControls = controls) else copy(cameraXControls = controls)
 
@@ -162,9 +172,16 @@ data class CameraUiState(
         get() = isCameraReady && arePresetsInitialized && !isPresetBusy &&
             (captureMode == CaptureMode.CAMERAX || isRawRecordingAvailable)
 
+    val canCalibrate: Boolean
+        get() = isRawModeOffered && rawCamera?.capabilities?.supportsFullManualExposure == true
+
+    /** What the next photo needs. */
+    val photoMemory: RawPhotoMemory?
+        get() = rawCamera?.let { RawPhotoMemory.of(it, rawSettings.photoOutput.saveDng) }
+
     val canTakePhoto: Boolean
         get() = captureMode == CaptureMode.RAW && isCameraReady && arePresetsInitialized && !isPresetBusy &&
-            !isExposureTransitioning && photosInProgress < RawOutputCoordinator.MAX_PHOTOS
+            !isExposureTransitioning && photoMemory?.let(rawPhotoQueue::accepts) == true
 
     val isLowLightBoostEligible: Boolean
         get() = cameraCapabilities?.supportsLowLightBoost == true &&

@@ -12,6 +12,7 @@ class StorageManager(context: Context, reporter: () -> ErrorReporter) {
     val presets = PrivateDocumentStore(File(appContext.filesDir, "presets"))
     /** Holds the latest opaque compatibility report under [COMPATIBILITY_REPORT_ID]. */
     val compatibilityReports = PrivateDocumentStore(File(appContext.filesDir, "compatibility"))
+    val calibrations = PrivateDocumentStore(File(appContext.filesDir, "calibration"))
     val diagnostics = PrivateDocumentStore(File(appContext.noBackupFilesDir, "diagnostics"))
     val media by lazy { MediaStorageManager(appContext, reporter()) }
 

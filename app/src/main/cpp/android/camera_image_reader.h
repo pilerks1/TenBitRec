@@ -10,8 +10,8 @@
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 
+#include "core/contract/raw_packing.h"
 #include "core/error.h"
-#include "raw_unpacker.h"
 
 namespace tenbitrec::engine {
 
@@ -22,9 +22,10 @@ public:
 
     std::int64_t timestamp() const { return timestamp_; }
 
-    // Writes 16-bit pixels without row padding. False when the image isn't what the reader was made for.
-    bool copyPixels(RawPacking packing, std::int32_t width, std::int32_t height,
-                    std::span<std::byte> output) const;
+    // Copies the rows as they are, without their padding. False when the image isn't what the reader was made
+    // for.
+    bool copyRows(RawPacking packing, std::int32_t width, std::int32_t height,
+                  std::span<std::byte> output) const;
 
 private:
     struct Deleter {

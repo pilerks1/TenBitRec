@@ -32,7 +32,7 @@ The decision code reads `FrameStatistics` only, never pixels, and doesn't know w
 One small object per measured frame:
 
 - Camera session generation and sensor timestamp.
-- **Exposure:** exposure time × the gain really in the measured values. For CameraX frames that is ISO × post-RAW boost ÷ 100. For RAW frames it is `rawIso` ([raw/calibration.md](raw/calibration.md#missing-gain)), without boost or digital gain, because neither is in the RAW.
+- **Exposure:** exposure time × the gain really in the measured values. For CameraX frames that is ISO × post-RAW boost ÷ 100. For RAW frames it is `rawIso` ([raw/calibration.md](../calibration.md#calculations)), without boost or digital gain, because neither is in the RAW.
 - **A grid of cells,** about 32 × 24. Each has the mean linear R, G and B of its unclipped samples, and the fraction of its samples that clipped.
 - **A log2 luminance histogram** of about 256 bins.
 

@@ -1,10 +1,12 @@
 package com.pilerks1.tenbitrec.data.compatibility
 
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.DynamicRangeProfiles
 import android.os.Build
 import android.util.Range
 import com.pilerks1.tenbitrec.camera.camera2.CameraCapabilitiesReader
+import com.pilerks1.tenbitrec.camera.camera2.CameraCatalog
 import com.pilerks1.tenbitrec.camera.camera2.CameraMetadata
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.GammaMode
@@ -17,7 +19,12 @@ import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraMetadata as M
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityStatus as S
 
-internal class Camera2ReportCollector(private val metadata: CameraMetadata, private val reporter: ErrorReporter) {
+internal class Camera2ReportCollector(
+    private val metadata: CameraMetadata,
+    private val catalog: CameraCatalog,
+    private val manager: CameraManager,
+    private val reporter: ErrorReporter
+) {
     private fun <T> read(key: C.Key<T>): T? = try { metadata[key] } catch (error: Exception) {
         reporter.report(IssueCode.CAPABILITY_QUERY, "camera2Metadata", error, mapOf("query" to key.name), notify = false)
         null
@@ -32,14 +39,17 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
             listOf("Facing", read(C.LENS_FACING)?.let { when (it) {
                 C.LENS_FACING_BACK -> "Back"; C.LENS_FACING_FRONT -> "Front"; else -> "External"
             } }.orNotReported()),
-            listOf("Physical IDs", metadata.physicalCameraIds.sorted().joinToString().ifEmpty { "—" }),
             listOf("Capabilities", modeNames(read(C.REQUEST_AVAILABLE_CAPABILITIES)) { value -> capabilityNames.getOrNull(value) ?: value.toString() }),
             listOf("Sensor Size", read(C.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width} × ${it.height} mm" }.orNotReported()),
             listOf("Pixel Dimensions", read(C.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { "${it.width} × ${it.height}" }.orNotReported()),
             listOf("Active Array", read(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { "${it.width()} × ${it.height()} · ${it.left}, ${it.top}" }.orNotReported()),
             listOf("Focal Lengths", read(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "$it mm" }.orNotReported()),
             listOf("Apertures", read(C.LENS_INFO_AVAILABLE_APERTURES)?.joinToString { "f/$it" }.orNotReported()),
-            listOf("Optical Stabilization", modeNames(read(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)) { if (it == 0) "Off" else if (it == 1) "On" else it.toString() })
+            listOf("Optical Stabilization", modeNames(read(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)) { if (it == 0) "Off" else if (it == 1) "On" else it.toString() }),
+            listOf("Sensor Orientation", read(C.SENSOR_ORIENTATION)?.let { "$it°" }.orNotReported()),
+            listOf("Camera Software", read(C.INFO_VERSION).orNotReported()),
+            listOf("Timestamps", read(C.SENSOR_INFO_TIMESTAMP_SOURCE)?.let { if (it == M.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) "Real Time" else "Unknown Clock" }.orNotReported()),
+            listOf("Readout Timestamps", (if (Build.VERSION.SDK_INT >= 34) read(C.SENSOR_READOUT_TIMESTAMP)?.let { support(it == M.SENSOR_READOUT_TIMESTAMP_HARDWARE) } else null).orNotReported())
         )
         val aeModes = read(C.CONTROL_AE_AVAILABLE_MODES)
         val manualKeys = CaptureRequest.SENSOR_SENSITIVITY in requestKeys &&
@@ -71,13 +81,15 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
             listOf("Focus", focus?.let { "0…$it D" +
                 (if (it > 0f) " · ∞…${decimal(1.0 / it)} m" else "") }.orNotReported()),
             listOf("Manual FPS\nfor Auto Exposure", caps.fpsRanges.joinToString { "[${it.lower}, ${it.upper}]" }.ifEmpty { S.NOT_REPORTED.label }),
-            listOf("Frame Duration", caps.maxFrameDurationNanos?.let(::formatShutterNanos).orNotReported()),
-            listOf("CCT", range(caps.cctTemperatureRange, "K"))
+            listOf("CCT", range(caps.cctTemperatureRange, "K")),
+            listOf("Highest Analog ISO", read(C.SENSOR_MAX_ANALOG_SENSITIVITY).orNotReported())
         )
         val processing = Camera2Control.entries.map { control ->
             listOf(control.title, modeNames(read(control.availableModesKey), control::modeName))
         }.toMutableList()
         processing += listOf("White Balance", modeNames(read(C.CONTROL_AWB_AVAILABLE_MODES)) { listOf("Off", "Auto", "Incandescent", "Fluorescent", "Warm Fluorescent", "Daylight", "Cloudy Daylight", "Twilight", "Shade").getOrNull(it) ?: it.toString() })
+        processing += listOf("Antibanding", modeNames(read(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)) { listOf("Off", "50 Hz", "60 Hz", "Auto").getOrNull(it) ?: it.toString() })
+        processing += listOf("AWB Lock", support(read(C.CONTROL_AWB_LOCK_AVAILABLE)).orNotReported())
         processing += listOf("Tonemapping", modeNames(read(C.TONEMAP_AVAILABLE_TONE_MAP_MODES)) { value -> GammaMode.entries.firstOrNull { it.camera2Value == value }?.displayName ?: value.toString() })
         processing += listOf("Tonemap Curve Points", caps.maxTonemapCurvePoints?.toString().orNotReported())
         return listOf(
@@ -85,13 +97,28 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
             CompatibilityTable("Exposure", listOf("Mode", "ISO", "Shutter"), exposure),
             CompatibilityTable("Ranges", listOf("Control", "Reported Range"), ranges),
             CompatibilityTable("Processing", listOf("Setting", "Reported Modes"), processing),
-            CompatibilityTable("Dynamic Range Profiles", listOf("Profile"), dynamicRangeProfiles()),
+            CompatibilityTable("Dynamic Range Profiles", listOf("Profile", "Also in One Request", "Extra Delay"), dynamicRangeProfiles()),
             CompatibilityTable("Metering", listOf("Region", "Max Regions"), listOf(
                 listOf("AF", read(C.CONTROL_MAX_REGIONS_AF)?.toString().orNotReported()),
                 listOf("AE", read(C.CONTROL_MAX_REGIONS_AE)?.toString().orNotReported()),
                 listOf("AWB", read(C.CONTROL_MAX_REGIONS_AWB)?.toString().orNotReported())
-            ))
+            )),
+            lenses(cameraId)
         )
+    }
+
+    /** The cameras behind this one. */
+    private fun lenses(cameraId: String): CompatibilityTable {
+        val open = manager.cameraIdList.toSet()
+        val rows = metadata.physicalCameraIds.sorted().mapNotNull { id ->
+            val lens = catalog.camera(id).metadata.getOrNull() ?: return@mapNotNull null
+            listOf(id, yesNo(id in open).orNotReported(), lens[C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.joinToString { "$it mm" }.orNotReported(),
+                catalog.lensZoomRatio(id, cameraId)?.let { "${it}x" }.orNotReported(),
+                yesNo(lens[C.REQUEST_AVAILABLE_CAPABILITIES]?.contains(M.REQUEST_AVAILABLE_CAPABILITIES_RAW)).orNotReported(),
+                lens[C.SENSOR_INFO_PIXEL_ARRAY_SIZE]?.label().orNotReported())
+        }
+        return CompatibilityTable("Physical Cameras", listOf("ID", "Opens Directly", "Focal Length", "Zoom", "RAW", "Pixels"),
+            rows.ifEmpty { listOf(listOf(cameraId, "Yes", "—", "1.0x", "—", "—")) })
     }
 
     /** Camera2 profiles, including the API 37 SMPTE 2094-50 variants CameraX does not expose. */
@@ -99,8 +126,14 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
         val profiles = if (Build.VERSION.SDK_INT >= 33) {
             read(C.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES)?.supportedProfiles.orEmpty()
         } else emptySet()
-        return profiles.sorted().map { listOf(dynamicRangeProfileName(it)) }
-            .ifEmpty { listOf(listOf(S.NOT_REPORTED.label)) }
+        val recommended = if (Build.VERSION.SDK_INT >= 33) read(C.REQUEST_RECOMMENDED_TEN_BIT_DYNAMIC_RANGE_PROFILE) else null
+        return profiles.sorted().map { profile ->
+            val details = if (Build.VERSION.SDK_INT >= 33) read(C.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES) else null
+            val others = if (Build.VERSION.SDK_INT >= 33) details?.getProfileCaptureRequestConstraints(profile) else null
+            listOf(dynamicRangeProfileName(profile) + if (profile == recommended) " (Recommended)" else "",
+                others?.let { if (it.isEmpty()) "Any" else it.sorted().joinToString(transform = ::dynamicRangeProfileName) }.orNotReported(),
+                (if (Build.VERSION.SDK_INT >= 33) yesNo(details?.isExtraLatencyPresent(profile)) else null).orNotReported())
+        }.ifEmpty { listOf(listOf(S.NOT_REPORTED.label, "—", "—")) }
     }
 
     private fun dynamicRangeProfileName(profile: Long): String = when (profile) {
@@ -148,7 +181,6 @@ internal class Camera2ReportCollector(private val metadata: CameraMetadata, priv
     private fun shutter(value: Range<Long>?): String =
         value?.let { "${formatShutterNanos(it.lower)}…${formatShutterNanos(it.upper)}" }.orNotReported()
     private fun decimal(value: Double): String = value.trimmedDecimal(3)
-    private fun String?.orNotReported(): String = this ?: S.NOT_REPORTED.label
 }
 
 private val capabilityNames = listOf("Backward Compatible", "Manual Sensor", "Manual Post Processing", "RAW", "Private Reprocessing", "Read Sensor Settings", "Burst Capture", "YUV Reprocessing", "Depth Output", "Constrained High Speed Video", "Motion Tracking", "Logical Multi Camera", "Monochrome", "Secure Image Data", "System Camera", "Offline Processing", "Ultra High Resolution Sensor", "Remosaic Reprocessing", "Dynamic Range Ten Bit", "Stream Use Case", "Color Space Profiles")

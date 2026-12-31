@@ -11,7 +11,7 @@ namespace tenbitrec::engine::desktop {
 namespace {
 
 // PNG stores 16-bit values high byte first.
-std::vector<unsigned char> uprightPixels(const DevelopedImage& image, const CropRect& crop,
+std::vector<unsigned char> uprightPixels(const RgbImage& image, const CropRect& crop,
                                          Orientation orientation) {
     const std::uint32_t outputWidth = orientation.transposed ? crop.height : crop.width;
     const std::uint32_t outputHeight = orientation.transposed ? crop.width : crop.height;
@@ -25,7 +25,7 @@ std::vector<unsigned char> uprightPixels(const DevelopedImage& image, const Crop
             y = orientation.mirroredY ? crop.height - 1 - y : y;
             const std::size_t pixel = (std::size_t{crop.y + y} * image.width + crop.x + x) * 3;
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                const unsigned value = image.rgb[pixel + channel];
+                const unsigned value = image.values[pixel + channel];
                 bytes.push_back(static_cast<unsigned char>(value >> 8U));
                 bytes.push_back(static_cast<unsigned char>(value & 0xFFU));
             }
@@ -47,8 +47,8 @@ std::filesystem::path unusedPath(const std::filesystem::path& wanted) {
     return candidate;
 }
 
-Result<std::filesystem::path> writePng(const DevelopedImage& image, const CropRect& crop,
-                                       Orientation orientation, const std::filesystem::path& wanted) {
+Result<std::filesystem::path> writePng(const RgbImage& image, const CropRect& crop, Orientation orientation,
+                                       const std::filesystem::path& wanted) {
     const auto pixels = uprightPixels(image, crop, orientation);
     lodepng::State state;
     state.info_raw = lodepng_color_mode_make(LCT_RGB, 16);

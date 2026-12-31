@@ -1,6 +1,9 @@
 package com.pilerks1.tenbitrec.ui.compatibility
 
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,13 +27,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,14 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import com.pilerks1.tenbitrec.R
+import com.pilerks1.tenbitrec.camera.model.RawFormat
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.Resolution
 import com.pilerks1.tenbitrec.camera.model.StabilizationMode
@@ -55,7 +60,6 @@ import com.pilerks1.tenbitrec.data.compatibility.CompatibilityReport
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityState
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityStatus
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityTable
-import com.pilerks1.tenbitrec.data.compatibility.EngineReportState
 import com.pilerks1.tenbitrec.ui.ChoiceRow
 import com.pilerks1.tenbitrec.ui.HeadingIconButton
 import com.pilerks1.tenbitrec.ui.TabbedPages
@@ -63,31 +67,41 @@ import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.camera.SystemUiManagement
 import com.pilerks1.tenbitrec.ui.style.AppColors
 import com.pilerks1.tenbitrec.ui.style.CompatibilityDimensions
+import java.text.DateFormat
+import java.time.LocalDate
+import java.util.Date
 
 @Composable
 fun CompatibilityScreen(
     state: CompatibilityState,
-    engineState: EngineReportState,
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenEngine: () -> Unit,
-    onRefreshEngine: () -> Unit,
     onShowDiagnostics: () -> Unit,
+    calibrationTimes: Map<RawFormat, Long>,
+    onCalibrate: () -> Unit,
+    onExport: (Uri) -> Unit,
     hardwareEnabled: Boolean = true
 ) {
     SystemUiManagement()
     BackHandler { onNavigateBack() }
     val pagerState = rememberPagerState { TAB_COUNT }
-    val isRawTab = pagerState.currentPage == RAW_TAB
+    // Set by the refresh button, so a scan the app starts itself never asks.
+    var offersCalibration by rememberSaveable { mutableStateOf(false) }
+    val saveDump = rememberLauncherForActivityResult(CreateDumpDocument()) { uri -> uri?.let(onExport) }
     TitledScreen(
         title = stringResource(R.string.ui_device_compatibility),
         onNavigateUp = onNavigateUp,
         actions = {
-            if (hardwareEnabled && state.ready && !(isRawTab && engineState.loading)) {
-                HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh),
-                    if (isRawTab) onRefreshEngine else onRefresh)
+            if (hardwareEnabled && state.ready) {
+                HeadingIconButton(ImageVector.vectorResource(R.drawable.ic_content_paste), stringResource(R.string.ui_export_camera_dump)) {
+                    saveDump.launch("TenBitRec Camera Dump ${Build.MODEL} ${LocalDate.now()}.txt")
+                }
+                HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh)) {
+                    offersCalibration = true
+                    onRefresh()
+                }
             }
         }
     ) { padding ->
@@ -101,23 +115,49 @@ fun CompatibilityScreen(
                 }
                 state.loading || state.scanning -> Column(Modifier.fillMaxSize().padding(CompatibilityDimensions.loadingPadding),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    CompatibilityScanProgress(state.report)
+                    CompatibilityScanProgress(state)
                 }
                 state.report != null -> {
                     val report = state.report
-                    val tabs = listOf(stringResource(R.string.ui_camerax), stringResource(R.string.ui_camera2), stringResource(R.string.ui_raw))
+                    val tabs = listOf(stringResource(R.string.ui_camerax), stringResource(R.string.ui_camera2), stringResource(R.string.ui_raw),
+                        stringResource(R.string.ui_gpu))
                     TabbedPages(pagerState, tabs) { page ->
                         when (page) {
                             0 -> CameraXReport(report)
                             1 -> ReportTables(report.camera2)
-                            else -> EngineReport(engineState, isOpen = pagerState.settledPage == RAW_TAB, onOpenEngine)
+                            2 -> ReportTables(listOf(calibrationTable(calibrationTimes)) + report.raw)
+                            else -> ReportTables(report.gpu, fillColumns = 2..3)
                         }
                     }
                 }
             }
         }
     }
+    if (offersCalibration && state.failed) offersCalibration = false
+    if (offersCalibration && state.ready) {
+        // Without RAW mode there is nothing to calibrate.
+        if (state.report?.isRawSupported == true) RecalibrateDialog(
+            onCalibrate = { offersCalibration = false; onCalibrate() },
+            onDismiss = { offersCalibration = false }
+        ) else offersCalibration = false
+    }
 }
+
+/** Not part of the report, because a calibration can be newer. */
+@Composable
+private fun calibrationTable(times: Map<RawFormat, Long>) = CompatibilityTable(stringResource(R.string.calibration_title),
+    listOf("RAW Format", "Taken"),
+    times.map { (format, time) -> listOf(format.displayName, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))) }
+        .ifEmpty { listOf(listOf("—", stringResource(R.string.calibration_never))) })
+
+@Composable
+private fun RecalibrateDialog(onCalibrate: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.calibration_title)) },
+    text = { Text(stringResource(R.string.calibration_offer)) },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.calibration_not_now)) } },
+    confirmButton = { TextButton(onClick = onCalibrate) { Text(stringResource(R.string.calibration_calibrate)) } }
+)
 
 /** Tables with [fillColumns] columns fit the screen width; the others scroll sideways. */
 @Composable
@@ -125,15 +165,6 @@ private fun ReportTables(tables: List<CompatibilityTable>, fillColumns: IntRange
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.sectionGap)
 ) { items(tables) { ReportTable(it, fillWidth = it.columns.size in fillColumns) } }
-
-/** Loads once [isOpen], so a swipe that only peeks at the page starts nothing. */
-@Composable
-private fun EngineReport(state: EngineReportState, isOpen: Boolean, onOpen: () -> Unit) {
-    LaunchedEffect(isOpen) { if (isOpen) onOpen() }
-    if (state.tables != null) ReportTables(state.tables, fillColumns = 2..3) else {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    }
-}
 
 @Composable
 private fun CameraXReport(report: CompatibilityReport) {
@@ -225,8 +256,7 @@ private fun KeyRow(symbol: String, color: Color, meaning: String) = Row {
     Text(meaning, style = MaterialTheme.typography.bodySmall)
 }
 
-private const val TAB_COUNT = 3
-private const val RAW_TAB = 2
+private const val TAB_COUNT = 4
 private const val PREVIEW_VIDEO_LABEL = "P+V"
 private const val VIDEO_LABEL = "V"
 
@@ -297,6 +327,6 @@ private fun statusColor(status: CompatibilityStatus): Color = when (status) {
     CompatibilityStatus.SUPPORTED -> AppColors.Status.good
     CompatibilityStatus.CAMERA2_FPS -> AppColors.Status.warning
     CompatibilityStatus.UNSUPPORTED -> AppColors.Status.critical
-    CompatibilityStatus.CONDITIONAL -> AppColors.Status.elevated
+    CompatibilityStatus.CONDITIONAL, CompatibilityStatus.LIKELY, CompatibilityStatus.POSSIBLE -> AppColors.Status.elevated
     CompatibilityStatus.UNKNOWN, CompatibilityStatus.NOT_REPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
 }

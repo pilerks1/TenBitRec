@@ -1,15 +1,15 @@
 # Compatibility Report: Camera Probe
 
-Status: planned, not implemented. Later work: nothing in the first versions of the report or of RAW mode depends on it. What the app does until it exists is in [compatibility-report.md](compatibility-report.md#kinds-of-entries).
+Status: planned, not implemented. Later work: nothing in the first versions of the report or of RAW mode depends on it. What the app does until it exists is in [../compatibility.md](../compatibility.md).
 
-Every compatibility check that needs live frames, so the report has to take the camera for itself. Everything that can be answered without opening the camera is in [compatibility-report.md](compatibility-report.md) and the docs it lists.
+Every compatibility check that needs live frames, so the report has to take the camera for itself. Everything that can be answered without opening the camera is in [../compatibility.md](../compatibility.md).
 
 ## Taking the camera
 
 - **When:** the user starts it from the compatibility screen, and it runs again only on request. It never runs at launch.
 - **Release first:** the active pipeline gives the camera up through `CameraSessionManager.deactivate()` ([raw/camera-session.md](../raw-mode.md#who-owns-the-camera)), and the probe opens it only once the close is confirmed. Today the CameraX session can stay bound while the compatibility screen is open, so this step is new. Going back to the camera screen binds again through the normal path.
 - **Interruption:** leaving the screen, backgrounding the app or another app taking the camera cancels the probe, releases everything it opened, and keeps the finished results, marked incomplete.
-- **Results** are saved with the report's tests, under the GPU key ([compatibility-report.md](compatibility-report.md#cache-keys)), because the zero-copy results depend on the GPU driver.
+- **Results** are saved with the report's tests,, and repeated after a driver update, because the zero-copy results depend on the GPU driver.
 - **Code:** `data/compatibility/`: `CameraProbe.kt` (ownership, order, cancellation), `RawCaptureProbe.kt` (through the real `camera/direct/` code), `CameraXProbe.kt` (through the real CameraX session code).
 
 ## RAW capture
@@ -24,14 +24,14 @@ Opens the RAW session, takes one photo with default settings, writes a DNG to ap
 | Pairing | Image and result timestamps match; failed captures, lost buffers, captures left without a partner | `AImage_getTimestamp`, `SENSOR_TIMESTAMP`, `onCaptureFailed`, `onCaptureBufferLost` |
 | Latency | Shutter to result and shutter to image | `SystemClock.elapsedRealtimeNanos` around the callbacks |
 | Lens | The active physical camera, which should be the default lens | `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID` |
-| Frame descriptor values | One sample of every field in [Capture result keys](raw/compatibility-tab.md#capture-result-keys) | `TotalCaptureResult.get` |
+| Frame descriptor values | One sample of every field in [Capture result keys](../compatibility.md) | `TotalCaptureResult.get` |
 | White balance consistency | `SENSOR_NEUTRAL_COLOR_POINT` against 1 ÷ `COLOR_CORRECTION_GAINS`, and the two greens against each other | Same result |
 | Black level | Dynamic level against the static pattern and the optical black regions | Same result, and the RAW plane |
 | DNG | Written, size, time | `DngCreator.writeByteBuffer` |
 
 ## Zero-copy input on real camera buffers
 
-The final answer for input tiers 1 and 2 ([raw/engine.md](raw/engine.md#input-tiers)). It repeats the import and checksum steps of the [synthetic test](raw/compatibility-gpu.md#zero-copy-input) on a live image, for each RAW format, because the camera may allocate its buffers with a different layout or in a different kind of memory.
+The final answer for input tiers 1 and 2 ([raw/engine.md](raw/engine.md#input-tiers)). It repeats the import and checksum steps of the [synthetic test](../compatibility.md) on a live image, for each RAW format, because the camera may allocate its buffers with a different layout or in a different kind of memory.
 
 | Entry | Call |
 | --- | --- |

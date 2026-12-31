@@ -5,6 +5,12 @@
     <!-- Permissions: What the app is allowed to do -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- RAW photos finish after the app is left. Without the notification permission, which the app doesn't
+         ask for, the service runs without showing its notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Features: What hardware the app requires to function -->
     <uses-feature android:name="android.hardware.camera" android:required="true" />
@@ -36,6 +42,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- mediaProcessing exists from Android 15; dataSync is for the versions below it. -->
+        <service
+            android:name=".camera.processing.RawProcessingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
     </application>
 
 </manifest>

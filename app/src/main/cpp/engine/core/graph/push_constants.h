@@ -23,11 +23,24 @@ struct DevelopPushConstants {
     Float4 colorRow0;
     Float4 colorRow1;
     Float4 colorRow2;
+    Uint4 source;
+    Uint4 dims;
+    Uint4 tileRect;
+};
+
+struct DevelopYcbcrPushConstants {
+    Float4 colorRow0;
+    Float4 colorRow1;
+    Float4 colorRow2;
+    Float4 lumaWeights;
+    Float4 quantization;
+    Uint4 source;
     Uint4 dims;
     Uint4 tileRect;
 };
 
 // Vulkan guarantees no more than this.
-static_assert(sizeof(MosaicPushConstants) <= 128 && sizeof(DevelopPushConstants) <= 128);
+static_assert(sizeof(MosaicPushConstants) <= 128 && sizeof(DevelopPushConstants) <= 128 &&
+              sizeof(DevelopYcbcrPushConstants) <= 128);
 
 } // namespace tenbitrec::engine

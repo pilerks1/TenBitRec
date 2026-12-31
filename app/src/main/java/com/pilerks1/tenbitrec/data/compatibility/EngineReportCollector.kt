@@ -3,6 +3,7 @@ package com.pilerks1.tenbitrec.data.compatibility
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import com.pilerks1.tenbitrec.camera.camera2.RawCamera
 import com.pilerks1.tenbitrec.camera.processing.ComputeLimits
 import com.pilerks1.tenbitrec.camera.processing.EngineResult
 import com.pilerks1.tenbitrec.camera.processing.EngineStatus
@@ -10,6 +11,8 @@ import com.pilerks1.tenbitrec.camera.processing.GpuDescription
 import com.pilerks1.tenbitrec.camera.processing.GpuFeatures
 import com.pilerks1.tenbitrec.camera.processing.GpuIdentity
 import com.pilerks1.tenbitrec.camera.processing.PipelineTest
+import com.pilerks1.tenbitrec.camera.processing.RawPhotoMemory
+import com.pilerks1.tenbitrec.camera.processing.RawPhotoQueue
 import com.pilerks1.tenbitrec.camera.processing.RawProcessingEngine
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
@@ -23,13 +26,17 @@ class EngineReportCollector(
     private val engine: RawProcessingEngine,
     private val reporter: ErrorReporter
 ) {
-    suspend fun collect(): List<CompatibilityTable> = try {
-        readTables()
+    /** [camera] is RAW mode's, for what its photos take in memory. */
+    suspend fun collect(camera: RawCamera?): List<CompatibilityTable> = try {
+        readTables() + listOfNotNull(camera?.let(::photoMemory))
     } catch (error: Exception) {
         if (error is CancellationException) throw error
         reporter.report(IssueCode.ENGINE_UNAVAILABLE, "engineReport", error, notify = false)
         listOf(fields("Engine Support", "Status" to S.UNKNOWN.label))
     }
+
+    fun crashed() = listOf(fields("Engine Support", "Status" to S.UNKNOWN.label,
+        "Reason" to "The graphics driver crashed during the last check. Refresh to try again"))
 
     private suspend fun readTables(): List<CompatibilityTable> {
         val described = engine.describeDevice()
@@ -42,7 +49,7 @@ class EngineReportCollector(
             }
         }
         val pipelines = if (gpu.missingBaseline == null) engine.testPipelines() else null
-        if (pipelines is EngineResult.Failure) report("testPipelines", pipelines)
+        if (pipelines is EngineResult.Failure && pipelines.status != EngineStatus.BUSY) report("testPipelines", pipelines)
         return listOfNotNull(support(gpu), identity(gpu.identity), limits(gpu.limits), queueFamilies(gpu),
             features(gpu.features), cooperativeMatrix(gpu.features), formats(gpu), memory(), heaps(gpu), memoryTypes(gpu),
             shaderTest(pipelines), extensions(gpu))
@@ -134,6 +141,22 @@ class EngineReportCollector(
     private fun formats(gpu: GpuDescription) = CompatibilityTable("Image Formats", listOf("Format", "Uses"),
         gpu.formats.map { listOf(it.name, VulkanFormatting.formatUses(it.features)) })
 
+    private fun photoMemory(camera: RawCamera): CompatibilityTable {
+        val limit = RawPhotoQueue.limitBytes(context)
+        fun fitting(memory: RawPhotoMemory) = ((limit - memory.shared) / memory.perPhoto).coerceIn(1, Int.MAX_VALUE.toLong())
+        val plain = RawPhotoMemory.of(camera, savesDng = false)
+        val withDng = RawPhotoMemory.of(camera, savesDng = true)
+        return fields("Photo Memory",
+            "RAW Format" to camera.stream.format.displayName,
+            "Limit for All Photos" to bytes(limit),
+            "Shared by All Photos" to bytes(plain.shared),
+            "Per Photo" to bytes(plain.perPhoto),
+            "Per Photo with a DNG" to bytes(withDng.perPhoto),
+            "Photos at Once" to fitting(plain),
+            "Photos at Once with a DNG" to fitting(withDng),
+            "Saved Shaders" to engine.pipelineCacheBytes().let { if (it > 0) bytes(it) else "None" })
+    }
+
     private fun memory(): CompatibilityTable {
         val manager = context.getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
@@ -165,8 +188,7 @@ class EngineReportCollector(
             fields("Shader Test",
                 "Status" to S.SUPPORTED.label,
                 "Build Time" to "${test.buildMilliseconds} ms",
-                "RAW Buffer Memory" to bufferMemory(test.inputMemoryType, test.inputMemoryProperties),
-                "Image Buffer Memory" to bufferMemory(test.outputMemoryType, test.outputMemoryProperties))
+                "Photo Buffer Memory" to bufferMemory(test.pixelMemoryType, test.pixelMemoryProperties))
         }
     }
 
@@ -176,18 +198,5 @@ class EngineReportCollector(
     private fun extensions(gpu: GpuDescription) = CompatibilityTable("Vulkan Extensions", listOf("Extension", "Version"),
         gpu.extensions.sortedBy { it.name }.map { listOf(it.name, it.version.toString()) })
 
-    private fun fields(title: String, vararg rows: Pair<String, Any?>) = CompatibilityTable(title, listOf("Field", "Value"),
-        rows.map { (field, value) -> listOf(field, value?.toString() ?: S.NOT_REPORTED.label) })
-
-    private fun support(value: Boolean?): String? = value?.let { if (it) S.SUPPORTED.label else S.UNSUPPORTED.label }
-
     private fun hex(value: Int) = "0x" + Integer.toHexString(value).uppercase(Locale.US)
-
-    private fun bytes(value: Long): String = when {
-        value < 0 -> "Unlimited" // an unsigned 64-bit value past Long.MAX_VALUE
-        value >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", value / (1L shl 30).toDouble())
-        value >= 1L shl 20 -> "${value shr 20} MB"
-        value >= 1L shl 10 -> "${value shr 10} KB"
-        else -> "$value B"
-    }
 }

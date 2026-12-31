@@ -19,26 +19,20 @@ Result<PipelineTest> testPipelines() {
         return std::unexpected(device.error());
     }
     const auto start = std::chrono::steady_clock::now();
-    const auto graph = PhotoGraph::create(*device, VK_NULL_HANDLE);
+    const auto graph = PhotoGraph::create(*device, VK_NULL_HANDLE, {});
     const auto elapsed = std::chrono::steady_clock::now() - start;
     if (!graph) {
         return std::unexpected(graph.error());
     }
-    const auto input = storageBufferMemory(*device, BufferAccess::CpuWrites);
-    if (!input) {
-        return std::unexpected(input.error());
-    }
-    const auto output = storageBufferMemory(*device, BufferAccess::CpuReads);
-    if (!output) {
-        return std::unexpected(output.error());
+    const auto pixels = storageBufferMemory(*device, BufferAccess::CpuReads);
+    if (!pixels) {
+        return std::unexpected(pixels.error());
     }
     return PipelineTest{
         .buildMilliseconds = static_cast<std::uint32_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()),
-        .inputMemoryType = input->type,
-        .inputMemoryProperties = input->properties,
-        .outputMemoryType = output->type,
-        .outputMemoryProperties = output->properties,
+        .pixelMemoryType = pixels->type,
+        .pixelMemoryProperties = pixels->properties,
     };
 }
 

@@ -1,12 +1,14 @@
 # Repository Guidelines
 
-TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. A planned RAW mode captures photos and video through the C++/Vulkan engine with Slang shaders in `app/src/main/cpp/engine/`. Today the Windows desktop app in `desktop/` develops photos with it; the Android app checks the GPU with it, and its RAW mode saves undeveloped photos as DNG.
+TenBitRec is a single-module Android camera app (Kotlin, Jetpack Compose, CameraX, MVVM) that records HDR video with manual Camera2 controls. RAW mode captures photos through the C++/Vulkan engine with Slang shaders in `app/src/main/cpp/engine/`. Today the Windows desktop app in `desktop/` develops photos with it; the Android app develops its RAW photos with it and saves them as HEIC and DNG.
 
 This file is the entry point for agents: the rules here apply to every change, and the docs hold the detail. Read the doc for the area before changing it:
 
 - Source map, runtime flow, settings and compatibility policy, and the index of every doc: [docs/app-structure.md](docs/app-structure.md). Read it before changing camera, state, or storage code.
 - Camera control (requests, exposure handoffs, results) and the CameraX video pipeline: [docs/camera-control.md](docs/camera-control.md).
 - RAW mode (its Camera2 session, controls and settings): [docs/raw-mode.md](docs/raw-mode.md).
+- The compatibility report and its tests: [docs/compatibility.md](docs/compatibility.md).
+- RAW mode's sensor calibration: [docs/calibration.md](docs/calibration.md).
 - The engine, its shaders and the desktop app: [docs/engine.md](docs/engine.md). The engine in the Android app: [docs/engine-android.md](docs/engine-android.md).
 - Planned work: [docs/plan/](docs/plan/), starting at [docs/plan/raw/design.md](docs/plan/raw/design.md) for the rest of RAW mode and [docs/plan/existing-code.md](docs/plan/existing-code.md) for changes to today's code.
 
@@ -19,16 +21,17 @@ Production code lives in `app/src/main/java/com/pilerks1/tenbitrec/` under three
 - `MainActivity` (permissions, CameraX provider warm-up, Compose host) and `TenBitRecApplication` (crash handler, `StorageManager`, `ErrorReporter`, CameraX config).
 - `ui/`: `AppContent.kt` (root navigation, private screen enum, permission message), shared `ChoiceDropdown.kt`, `TitledScreen.kt` (page heading) and `TabbedPages.kt` (swipeable tabs), and `style/` (theme, `UiDimensions`, `UiTextStyles`).
   - `ui/camera/`: `CameraRoute`, `CameraScreen`, window effects, and the `CameraRuntime` contract, with `state/`, `controls/` (`panels/`, `slider/`), `preview/`, `layout/`, `stats/`, and `settings/`.
-  - `ui/compatibility/` and `ui/diagnostics/`: those screens and their presentation state.
+  - `ui/compatibility/`, `ui/calibration/` and `ui/diagnostics/`: those screens and their presentation state.
 - `camera/`:
   - `model/`: shared capability, capture, recording, control, zoom, metering, gamma, and low-light models; bitrate validation; `MeasurementFormatting` (formatting and time units).
   - `camera2/`: reusable Camera2 metadata, request compilation, overrides, and result reading. Must not import CameraX, Compose, or ViewModels.
   - `control/`: camera control shared by every pipeline: submission order, exposure handoffs, metering policy, and the backend interfaces a pipeline implements. No CameraX, Compose, or ViewModels.
   - `camerax/`: CameraX sessions, request backend, configuration, and recording.
   - `direct/`: RAW mode's own Camera2 session, preview and photo requests, and request backend. No CameraX, Compose, or ViewModels.
-  - `processing/`: the native engine's Kotlin side: library loading, the engine wrapper, the RAW frame loop and its packed contract, the GPU description, and whether RAW mode can run. No CameraX, Compose, or ViewModels.
-  - `encoding/`: RAW output, from the press to the saved file: its process-wide owner and the DNG writer. No CameraX, Compose, or ViewModels.
-- `data/`: `storage/` (private documents, recording and photo destinations, preferences; no CameraX), `presets/`, `telemetry/`, `compatibility/`, `diagnostics/`. Each package owns its models and any `<Type>Codec` serialization.
+  - `processing/`: the native engine's Kotlin side: library loading, the engine wrapper, the RAW frame loop and its packed contract, the GPU description, whether RAW mode can run, and the photo queue with its background service. No CameraX, Compose, or ViewModels.
+  - `calibration/`: RAW mode's sensor calibration: which exposures it takes and what it works out from them. No CameraX, Compose, or ViewModels.
+  - `encoding/`: RAW output, from the press to the saved file: its process-wide owner, and the DNG and HEIC writers. No CameraX, Compose, or ViewModels.
+- `data/`: `storage/` (private documents, recording and photo destinations, preferences; no CameraX), `presets/`, `telemetry/`, `compatibility/`, `calibration/`, `diagnostics/`. Each package owns its models and any `<Type>Codec` serialization.
 - Resources and the manifest are in `app/src/main/res/` and `app/src/main/AndroidManifest.xml`.
 - `app/src/main/cpp/engine/` (called `engine/` in the docs): the native code that the Android app and the desktop app share, a CMake project with `core/` (portable C++), `shaders/` (Slang) and `cmake/`.
 - `app/src/main/cpp/android/`: the Android-only native code: the JNI bridge, the RAW frame loop and logging. `app/src/main/cpp/CMakeLists.txt` builds both folders into the app's `libtenbitrec_engine.so`.

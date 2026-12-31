@@ -1,6 +1,6 @@
 # RAW Mode: Frame Contract
 
-Status: planned, not implemented. The parts the photo baseline reads exist in the engine's `core/contract/` and are described in [../../engine.md](../../engine.md#input): CFA pattern, calibrations, analog balance, frame size, levels, neutral, shading map and grey point. The phone packs the same fields, plus photo id, timestamp, exposure and digital gain ([../../engine-android.md](../../engine-android.md#frame-loop)). The rest of this doc doesn't exist in code yet.
+Status: planned, not implemented. The parts the photo baseline reads exist in the engine's `core/contract/` and are described in [../../engine.md](../../engine.md#input): CFA pattern, calibrations, analog balance, frame size, levels, neutral, shading map, digital gain, packing, grey point, the three step switches and the output's format and chroma location. So do the static levels, optical black areas, crop, noise model, green split and hot pixels, most of them without a pass that reads them yet. The phone packs the same fields, plus photo id, timestamp, ISO and exposure ([../../engine-android.md](../../engine-android.md#frame-loop)). The rest of this doc doesn't exist in code yet.
 
 The engine has one input contract, used the same way on the phone and on the desktop. It has two parts: what the sensor delivered (one or more frames), and what to do with it. On the phone it is built from Camera2 metadata; on the desktop it is built from a DNG's tags.
 
@@ -35,7 +35,7 @@ From the RAW image and its `TotalCaptureResult`, for every photo and every recor
 - Levels: dynamic black level per CFA channel, dynamic white level (falling back to the static values). Treat `RAW_SENSOR` as the reference: establish **effective black level, white level, and saturation code** for each packed format (simple bit shifts like `1023 << 2 = 4092` vs. `4095` break exact equality tests), validate them against dark frames and saturated flat fields, and **disable any packed format whose correspondence cannot be established**. The 16-bit DNG copy of a packed frame uses the same scale
 - Lens shading map: size and 4-channel gains (requires `STATISTICS_LENS_SHADING_MAP_MODE_ON` in the photo and recording requests)
 - White balance: as-shot neutral, color correction gains and transform, the requested WB mode and CCT/tint, and later App WB's neutral from the request tag ([../app-ae-wb.md](../app-ae-wb.md#applying))
-- Noise profile (scale and offset per CFA channel; calibrated where available, see [calibration.md](calibration.md)) and green split (`SENSOR_GREEN_SPLIT`, unsigned ratio)
+- Noise profile (scale and offset per CFA channel; calibrated where available, see [calibration.md](../../calibration.md)) and green split (`SENSOR_GREEN_SPLIT`, unsigned ratio)
 - Exposure: sensitivity, digital gain, which already includes any post-RAW boost and missing gain ([capture.md](capture.md#iso-and-digital-gain)), exposure time, frame duration, aperture, focal length, focus distance
 - Hot pixel map, where reported (requires `CaptureRequest.STATISTICS_HOT_PIXEL_MAP_MODE = true` — a `Boolean` key, gated on `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES` — with coordinates relative to the sensor pixel array)
 

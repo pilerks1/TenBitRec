@@ -43,6 +43,7 @@ Result<PhotoList> listPhotos(const PhotoSource& source, const std::stop_token& s
 
 struct BatchOptions {
     DevelopRequest request;
+    RawPacking packing = RawPacking::Unpacked; // how the pixels are handed to the engine
     // Where the PNGs go; created when missing. Empty means next to each DNG, or the desktop app's folder in
     // Pictures for photos on the phone.
     std::filesystem::path outputFolder;

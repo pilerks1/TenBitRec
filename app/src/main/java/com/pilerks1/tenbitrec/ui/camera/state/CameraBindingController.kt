@@ -12,6 +12,7 @@ import com.pilerks1.tenbitrec.camera.direct.Camera2RawSessionManager
 import com.pilerks1.tenbitrec.camera.model.CaptureConfiguration
 import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.RawCaptureConfiguration
+import com.pilerks1.tenbitrec.camera.processing.RawModeSupport
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCause
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
@@ -40,7 +41,8 @@ internal class CameraBindingController(
     private val isRecordingBusy: () -> Boolean,
     private val cancelExposureTransition: () -> Unit,
     private val applyCameraControls: () -> Unit,
-    private val onBindFinished: () -> Unit
+    private val onBindFinished: () -> Unit,
+    private val onRawReady: () -> Unit
 ) {
     private var pendingHardRebind = false
     private var pendingSoftRebind = false
@@ -64,10 +66,18 @@ internal class CameraBindingController(
         owner = mode
     }
 
-    /** The app may have started in RAW mode before knowing whether this phone can run it. */
+    /** The app may have started in RAW mode before the camera's metadata was read. */
     fun onRawSupportRead() {
-        if (owner != CaptureMode.RAW) return
-        if (uiState.value.rawCamera != null) return activateRaw()
+        if (owner == CaptureMode.RAW && uiState.value.rawCamera != null) activateRaw() else onRawSupportChanged()
+    }
+
+    /**
+     * RAW mode may have started before knowing whether this phone can run it, and the engine can still find that
+     * it can't.
+     */
+    private fun onRawSupportChanged() {
+        val state = uiState.value
+        if (state.captureMode != CaptureMode.RAW || state.rawModeSupport !is RawModeSupport.Unavailable) return
         uiState.update { it.copy(captureMode = CaptureMode.CAMERAX) }
         switchCamera()
     }
@@ -126,8 +136,12 @@ internal class CameraBindingController(
                 }
             }
         }, onReady = {
+            onRawReady()
             applyCameraControls()
             onBindFinished()
+        }, onEngineFailed = {
+            uiState.update { it.withoutRawMode(RawModeSupport.Unavailable.NO_GPU) }
+            onRawSupportChanged()
         })
     }
 

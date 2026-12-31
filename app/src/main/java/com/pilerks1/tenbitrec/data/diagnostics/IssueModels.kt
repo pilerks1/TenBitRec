@@ -28,9 +28,14 @@ enum class IssueCode(
     PRESET_FOLDER(R.string.issue_preset_folder, IssueSeverity.WARNING),
     COMPATIBILITY_SCAN(R.string.issue_compatibility_scan),
     COMPATIBILITY_CACHE(R.string.issue_compatibility_cache, IssueSeverity.WARNING),
+    CAMERA_DUMP(R.string.issue_camera_dump),
     CAPABILITY_QUERY(R.string.issue_capability_query, IssueSeverity.WARNING),
     ENGINE_UNAVAILABLE(R.string.issue_engine_unavailable, IssueSeverity.WARNING),
     RAW_PHOTO(R.string.issue_raw_photo),
+    RAW_PROCESSING(R.string.issue_raw_processing),
+    GPU_DEVICE_LOST(R.string.issue_gpu_device_lost),
+    RAW_BACKGROUND(R.string.issue_raw_background, IssueSeverity.WARNING),
+    CALIBRATION(R.string.issue_calibration, IssueSeverity.WARNING),
     TELEMETRY(R.string.issue_telemetry, IssueSeverity.WARNING),
     CRASH(R.string.issue_crash, IssueSeverity.INFO)
 }

@@ -71,7 +71,7 @@ Result<std::filesystem::path> developFile(Engine& engine, const std::filesystem:
     }
     auto png = outputFolder / dng.filename();
     png.replace_extension(".png");
-    return processPhoto(engine, std::move(*photo), options.request, png);
+    return processPhoto(engine, std::move(*photo), options.request, options.packing, png);
 }
 
 Result<std::filesystem::path> developPhoto(Engine& engine, const PhotoList& list, const Photo& photo,

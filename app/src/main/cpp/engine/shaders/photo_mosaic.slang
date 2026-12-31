@@ -16,6 +16,9 @@ struct MosaicPushConstants
     uint4 tileRect; // x, y, width, height in pixels
 };
 
+// How a photosite is stored: 0 is 16 bits, 1 is RAW10, 2 is RAW12, 3 is RAW14.
+[[vk::constant_id(0)]] const uint kPacking = 0;
+
 [[vk::push_constant]] ConstantBuffer<MosaicPushConstants> pc;
 [[vk::binding(0)]] ByteAddressBuffer rawPixels;
 [[vk::binding(1)]] Sampler2D<float4> shadingMap;
@@ -30,7 +33,7 @@ void main(uint3 thread: SV_DispatchThreadID)
         return;
     let px00 = pc.tileRect.xy + inTile;
 
-    let rawQuad = loadRaw16Quad(rawPixels, px00, pc.rawDims.z);
+    let rawQuad = loadRawQuad(rawPixels, px00, pc.rawDims.z, kPacking == 0u ? 16u : 8u + 2u * kPacking);
     let normalized = normalizeQuad(rawQuad, pc.blackLevel, pc.invRangeScaled);
     let gains = sampleShadingGains(shadingMap, px00, pc.shadingUvScaleBias);
     let quad = applyGainsAndNeutralClamp(normalized, gains, pc.satNormScaled);

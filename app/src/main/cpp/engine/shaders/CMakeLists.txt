@@ -7,7 +7,7 @@ endif()
 string(TOUPPER "ENGINE_PRECISION_${ENGINE_PRECISION}" precision_define)
 string(MAKE_C_IDENTIFIER "${precision_define}" precision_define)
 
-set(kernels photo_mosaic photo_develop)
+set(kernels photo_mosaic photo_develop photo_develop_ycbcr)
 set(generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${generated_dir}/shaders")
 

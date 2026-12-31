@@ -52,9 +52,9 @@ bool isUsable(const LensShadingMap& map) {
 } // namespace
 
 Result<ShadingTexture> buildShadingTexture(const FrameDescriptor& frame, CfaPattern pattern,
-                                           const CameraNeutral& normalizedNeutral) {
+                                           const CameraNeutral& normalizedNeutral, bool correctShading) {
     const LensShadingMap noShading{.width = 1, .height = 1, .gains = {{1.0F, 1.0F, 1.0F, 1.0F}}};
-    const LensShadingMap& map = frame.shadingMap ? *frame.shadingMap : noShading;
+    const LensShadingMap& map = correctShading && frame.shadingMap ? *frame.shadingMap : noShading;
     if (!isUsable(map)) {
         return fail(ErrorCode::InvalidInput, "The lens shading map is damaged");
     }
