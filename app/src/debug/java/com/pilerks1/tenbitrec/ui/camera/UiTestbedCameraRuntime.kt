@@ -13,6 +13,7 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
+import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RecordingOptions
 import com.pilerks1.tenbitrec.camera.model.StabilizationSupport
 import com.pilerks1.tenbitrec.camera.model.VideoColorOption
@@ -99,6 +100,7 @@ private object UiTestbedCameraData {
         supportsAeLock = true,
         supportsPostRawSensitivityBoost = true,
         supportsLowLightBoost = true,
+        supportsOpticalStabilization = true,
         camera2Modes = camera2Modes,
         gammaModes = GammaMode.entries - GammaMode.AUTO,
         maxTonemapCurvePoints = 1024,
@@ -111,6 +113,7 @@ private object UiTestbedCameraData {
  */
 internal class UiTestbedCameraRuntime : CameraRuntime {
     override val usesCameraHardware: Boolean = false
+    override val offersRawMode: Boolean = true
 
     override fun initialUiState(): CameraUiState = newTestbedState()
 
@@ -129,8 +132,10 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
             is CameraUiEvent.StartMetering,
             is CameraUiEvent.RemapMetering,
             is CameraUiEvent.CancelMetering,
-            is CameraUiEvent.ToggleRecording,
-            is CameraUiEvent.TogglePause -> null
+            is CameraUiEvent.TakePhoto -> null
+            // Only the buttons change; nothing is recorded and the timer stays at zero.
+            is CameraUiEvent.ToggleRecording -> currentState.copy(isRecording = !currentState.isRecording, isPaused = false)
+            is CameraUiEvent.TogglePause -> currentState.copy(isPaused = !currentState.isPaused)
             else -> return CameraRuntimeEventResult.NotHandled
         }
         return CameraRuntimeEventResult.Handled(replacement)
@@ -152,11 +157,13 @@ internal class UiTestbedCameraRuntime : CameraRuntime {
 
     private fun newTestbedState(): CameraUiState = CameraUiState(
         isCameraReady = true,
+        isRawCaptureAvailable = true,
         previewPlaceholderLabel = "UI TESTBED — NO CAMERA",
         cameraCapabilities = UiTestbedCameraData.allControlsCapabilities,
         zoomState = UiTestbedCameraData.testbedZoomState,
         recordingOptions = UiTestbedCameraData.recordingOptions,
         previewOptions = UiTestbedCameraData.previewOptions,
-        camera2Settings = UiTestbedCameraData.camera2Settings
+        camera2Settings = UiTestbedCameraData.camera2Settings,
+        rawSettings = RawSettings().reconcile(UiTestbedCameraData.allControlsCapabilities.camera2Modes)
     )
 }

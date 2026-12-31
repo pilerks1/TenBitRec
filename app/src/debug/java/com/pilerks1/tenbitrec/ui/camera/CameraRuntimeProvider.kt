@@ -10,6 +10,6 @@ internal object CameraRuntimeProvider {
         if (intent.getBooleanExtra(UI_TESTBED_EXTRA, false)) {
             UiTestbedCameraRuntime()
         } else {
-            RealCameraRuntime
+            RealCameraRuntime(offersRawMode = true)
         }
 }

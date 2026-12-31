@@ -16,7 +16,7 @@ Where RAW mode's Kotlin code goes and how it drives the native engine: packages,
 | `camera/direct/` (new) | The app-owned Camera2 pipeline for RAW mode: `Camera2RawSessionManager` (device, session, outputs), `Camera2RequestBackend` (the only code that builds and submits RAW-mode requests: preview, photo and recording). The RAW reader itself is native (see Frame loop). |
 | `camera/processing/` (exists, [../../engine-android.md](../../engine-android.md#kotlin-side)) | The native engine bridge. `RawProcessingEngine` gains the engine handle and frame-loop control. New: `RawProcessingService` (foreground service), `FrameContractCodec` (packs the frame contract, capture sets and capture results into direct buffers), `RawModeSupport` (the gate), `ProcessingTierSelector` (input and encoder tiers from the probe results). No Compose or ViewModel imports; knows nothing about encoders. |
 | `camera/encoding/` (new) | The hand-off consumers. Photos: `StillHeifEncoder` (drives `MediaCodec` and `MediaMuxer`), `StillDngWriter` (drives `DngCreator`), `StillExifBuilder`. Video: `RawVideoEncoder` (video encoder input and muxing) and `RawAudioRecorder` (audio capture and encoding). `RawEncoderCapabilities` describes every encoder RAW mode can use. Future encoders are siblings named by format. |
-| `camera/model/` | Gains `RawSettings.kt`, beside `RecordingSettings.kt`. `RawCaptureConfiguration` holds what a RAW session is built from: the RAW format, RAW size and preview dynamic range. Only changing one of them rebinds. `CaptureConfiguration` stays as it is, for the CameraX video mode only. |
+| `camera/model/` | `RawSettings.kt` exists. New: `RawCaptureConfiguration` holds what a RAW session is built from: the RAW format, RAW size and preview dynamic range. Only changing one of them rebinds. `CaptureConfiguration` stays as it is, for the CameraX video mode only. |
 | `camera/encoding/`, continued | `RawOutputCoordinator`: the process-scoped owner of unfinished photos and recordings (see below). |
 | `data/storage/` | `MediaStorageManager` (renamed from `RecordingStorageManager`) creates, publishes and deletes the files for photos and RAW recordings ([encoding.md](encoding.md#storage)). |
 | `data/calibration/` (new) | Sensor calibration results and their `Codec` ([calibration.md](calibration.md#code)). |
@@ -75,9 +75,9 @@ How the rate reaches the camera is in [capture.md](capture.md#request-handler).
 
 ### Settings page
 
-RAW mode has its own settings page, built from the same components as the CameraX video mode's (`SettingsComponents` and the shared sections). Its values are its own ([design.md](design.md#raw-settings)): changing a setting in one mode never changes the other.
+The pages exist ([../../app-structure.md](../../app-structure.md#raw-mode-ui)). Their grayed rows light up as the code behind them lands: the output sections with their encoders, the preview's dynamic range with the session check, and each algorithm with its shader.
 
-**Wait For Exposure** is a switch only RAW mode has, on by default: "Starts the recording once auto exposure fits the frame rate, up to 1 second later". What it does is in [capture.md](capture.md#recording-capture).
+**Wait For Exposure**, to be added to the video settings, is a switch only RAW mode has, on by default: "Starts the recording once auto exposure fits the frame rate, up to 1 second later". What it does is in [capture.md](capture.md#recording-capture).
 
 ### `RawCaptureController`
 

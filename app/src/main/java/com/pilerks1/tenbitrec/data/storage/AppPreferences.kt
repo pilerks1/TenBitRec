@@ -2,6 +2,7 @@ package com.pilerks1.tenbitrec.data.storage
 
 import android.content.Context
 import androidx.core.content.edit
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,15 @@ class AppPreferences(context: Context) {
     var storageUri: String?
         get() = prefs.getString("storage_uri", null)
         set(value) = prefs.edit { putString("storage_uri", value) }
+
+    /** RAW photos and videos each have their own folder; a missing type uses the default one. */
+    var rawStorageUris: Map<RawCaptureType, String>
+        get() = RawCaptureType.entries.mapNotNull { type ->
+            prefs.getString(rawStorageKey(type), null)?.let { type to it }
+        }.toMap()
+        set(value) = prefs.edit { RawCaptureType.entries.forEach { putString(rawStorageKey(it), value[it]) } }
+
+    private fun rawStorageKey(type: RawCaptureType) = "raw_${type.storageId}_storage_uri"
 
     /**
      * Opaque last-used settings document, owned by PresetManager. Kept here rather than in a

@@ -25,13 +25,36 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.pilerks1.tenbitrec.R
+import com.pilerks1.tenbitrec.data.presets.PresetManager
 import com.pilerks1.tenbitrec.data.presets.presetNameError
 import com.pilerks1.tenbitrec.ui.ChoiceDropdown
+import com.pilerks1.tenbitrec.ui.camera.state.CameraUiEvent
+import com.pilerks1.tenbitrec.ui.camera.state.CameraUiState
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
 import com.pilerks1.tenbitrec.ui.surfaceButtonColors
 
+/** The preset holds every mode's settings, so each settings page shows this same section. */
 @Composable
-fun PresetSettingsSection(
+internal fun PresetSettingsSection(state: CameraUiState, onEvent: (CameraUiEvent) -> Unit) = PresetSettingsSection(
+    currentPreset = state.currentPresetName,
+    isDefaultPreset = state.currentPresetId == PresetManager.DEFAULT_ID,
+    presetsList = state.presetsList,
+    onAddPreset = { onEvent(CameraUiEvent.AddPreset(it)) },
+    onSavePreset = { onEvent(CameraUiEvent.SavePreset) },
+    saveRecordingOptions = state.saveRecordingOptions,
+    onSaveRecordingOptionsChange = { onEvent(CameraUiEvent.SetSaveRecordingOptions(it)) },
+    saveStorageLocation = state.saveStorageLocation,
+    onSaveStorageLocationChange = { onEvent(CameraUiEvent.SetSaveStorageLocation(it)) },
+    presetsEnabled = state.arePresetsInitialized,
+    presetBusy = state.isPresetBusy,
+    onRetryPresets = { onEvent(CameraUiEvent.RetryPresets) },
+    onLoadPreset = { onEvent(CameraUiEvent.LoadPreset(it)) },
+    onDeletePreset = { onEvent(CameraUiEvent.DeletePreset(it)) },
+    onDeleteAllPresets = { onEvent(CameraUiEvent.DeleteAllPresets) }
+)
+
+@Composable
+private fun PresetSettingsSection(
     currentPreset: String,
     isDefaultPreset: Boolean,
     presetsList: List<String>,

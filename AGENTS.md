@@ -16,7 +16,7 @@ Docs in `docs/` describe current code. Docs in `docs/plan/` describe code that d
 Production code lives in `app/src/main/java/com/pilerks1/tenbitrec/` under three package roots plus two root types:
 
 - `MainActivity` (permissions, CameraX provider warm-up, Compose host) and `TenBitRecApplication` (crash handler, `StorageManager`, `ErrorReporter`, CameraX config).
-- `ui/`: `AppContent.kt` (root navigation, private screen enum, permission message), shared `ChoiceDropdown.kt` and `TitledScreen.kt` (page heading), and `style/` (theme, `UiDimensions`, `UiTextStyles`).
+- `ui/`: `AppContent.kt` (root navigation, private screen enum, permission message), shared `ChoiceDropdown.kt`, `TitledScreen.kt` (page heading) and `TabbedPages.kt` (swipeable tabs), and `style/` (theme, `UiDimensions`, `UiTextStyles`).
   - `ui/camera/`: `CameraRoute`, `CameraScreen`, window effects, and the `CameraRuntime` contract, with `state/`, `controls/` (`panels/`, `slider/`), `preview/`, `layout/`, `stats/`, and `settings/`.
   - `ui/compatibility/` and `ui/diagnostics/`: those screens and their presentation state.
 - `camera/`:

@@ -181,6 +181,7 @@ internal class CameraBindingController(
                         previewOptions = outcome.previewOptions,
                         previewSettings = outcome.previewSettings,
                         camera2Settings = it.camera2Settings.reconcile(caps.camera2Modes),
+                        rawSettings = it.rawSettings.reconcile(caps.camera2Modes),
                         activePanel = it.activePanel?.takeIf { panel -> panel in availableControlPanels(caps) },
                         manualControlsState = ManualControlsTransitions.normalize(
                             it.manualControlsState, caps, it.selectedFps, outcome.previewSettings.frameRate

@@ -24,6 +24,7 @@ data class CameraCapabilities(
     val supportsAeLock: Boolean = false,
     val supportsPostRawSensitivityBoost: Boolean = false,
     val supportsLowLightBoost: Boolean = false,
+    val supportsOpticalStabilization: Boolean = false,
     val maxAfRegions: Int = 0,
     val maxAeRegions: Int = 0,
     val maxAwbRegions: Int = 0,

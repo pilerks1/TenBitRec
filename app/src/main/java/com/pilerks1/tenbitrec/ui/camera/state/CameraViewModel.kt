@@ -9,6 +9,7 @@ import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingConfiguration
 import com.pilerks1.tenbitrec.camera.camerax.CameraXRecordingManager
 import com.pilerks1.tenbitrec.camera.camerax.CameraXSessionManager
 import com.pilerks1.tenbitrec.camera.model.Bitrate
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityFilter
 import com.pilerks1.tenbitrec.data.compatibility.CompatibilityRepository
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
@@ -115,7 +116,9 @@ internal class CameraViewModel(
         // Overlaps CameraX startup with preset loading; the first bind waits for presets.
         if (cameraRuntime.usesCameraHardware) cameraManager.warmUp()
         _uiState.value = (cameraRuntime.initialUiState() ?: CameraUiState()).copy(
+            isRawModeOffered = cameraRuntime.offersRawMode,
             storageUri = preferencesManager.storageUri,
+            rawStorageUris = preferencesManager.rawStorageUris,
             useDynamicColor = preferencesManager.useDynamicColor.value
         )
         reporter.contextProvider = {
@@ -150,6 +153,14 @@ internal class CameraViewModel(
             _uiState.update { it.copy(activePanel = if (it.activePanel == event.panel) null else event.panel) }
             return
         }
+        if (event is CameraUiEvent.SetSettingsTab) {
+            _uiState.update { it.copy(settingsTab = event.tab) }
+            return
+        }
+        if (event is CameraUiEvent.SetRawSettingsType) {
+            _uiState.update { it.copy(rawSettingsType = event.type) }
+            return
+        }
         if (_uiState.value.isPresetBusy) return
         if (!_uiState.value.arePresetsInitialized && event != CameraUiEvent.RetryPresets &&
             event != CameraUiEvent.OpenSettings && event != CameraUiEvent.CloseSettings) return
@@ -170,6 +181,8 @@ internal class CameraViewModel(
             // Camera Toggles
             is CameraUiEvent.ToggleRecording -> toggleRecording()
             is CameraUiEvent.TogglePause -> togglePause()
+            is CameraUiEvent.ToggleCaptureMode -> _uiState.update { it.withNextCaptureMode() }
+            is CameraUiEvent.TakePhoto -> Unit // Its button stays disabled until the RAW session exists.
 
             is CameraUiEvent.SetLowLightBoost -> manualControls.setLowLightBoostRequested(event.enabled)
             is CameraUiEvent.SetZoomRatio -> {
@@ -184,9 +197,10 @@ internal class CameraViewModel(
                 event.point, event.generation, event.requestId
             )
             is CameraUiEvent.CancelMetering -> controlCoordinator.cancelMetering(event.generation)
-            is CameraUiEvent.OpenSettings -> _uiState.update { it.copy(isSettingsSheetVisible = true) }
+            is CameraUiEvent.OpenSettings -> _uiState.update { it.withSettingsOpened() }
             is CameraUiEvent.CloseSettings -> binding.onSettingsClosed()
-            is CameraUiEvent.TogglePanel -> Unit // Handled before the preset and recording gates.
+            is CameraUiEvent.TogglePanel, is CameraUiEvent.SetSettingsTab,
+            is CameraUiEvent.SetRawSettingsType -> Unit // Handled before the preset and recording gates.
         }
     }
 
@@ -199,7 +213,7 @@ internal class CameraViewModel(
         // A scheduled or deferred rebind would interrupt the recording, so it must finish first.
         if (isRecordingBusy() || binding.isRebindPending) return
         val state = _uiState.value
-        if (!state.isCameraReady || state.isSettingsSheetVisible) return
+        if (!state.isCameraReady || state.isSettingsSheetVisible || state.captureMode == CaptureMode.RAW) return
         // Until the saved report is read, a required scan may still start, and its popup would cover the stop button.
         if (compatibility.state.value.let { (it.loading && !it.isRefresh) || it.isRequiredScan }) return
         val videoCapture = cameraManager.videoCapture ?: return

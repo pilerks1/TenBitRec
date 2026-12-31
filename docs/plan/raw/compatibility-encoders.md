@@ -8,7 +8,7 @@ What the app does with the results is in the doc that owns each area: range and 
 
 ## Encoders
 
-All queries, through `RawEncoderCapabilities`. One group of rows per encoder in `MediaCodecList(REGULAR_CODECS).getCodecInfos()` for each type below. Aliases (`isAlias`) are skipped.
+All queries, through `RawEncoderCapabilities`, which also supplies the choices in RAW mode's Output settings. One group of rows per encoder in `MediaCodecList(REGULAR_CODECS).getCodecInfos()` for each type below. Aliases (`isAlias`) are skipped.
 
 | Type | Constant | Used for |
 | --- | --- | --- |

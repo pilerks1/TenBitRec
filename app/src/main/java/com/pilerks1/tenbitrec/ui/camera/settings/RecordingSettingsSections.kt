@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -35,6 +36,7 @@ import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.ui.ChoiceRow
 import com.pilerks1.tenbitrec.ui.camera.state.StabilizationControl
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
+import com.pilerks1.tenbitrec.ui.style.disabledContent
 
 /** Null compatible choices mean none is grayed as a hint. */
 @Composable
@@ -109,16 +111,17 @@ fun CodecRow(label: String, selected: String?, codecs: List<String>, onSelect: (
 }
 
 @Composable
-fun RecordingBitrateRow(label: String, value: String, onChange: (String) -> Unit, audio: Boolean = false) {
+fun RecordingBitrateRow(label: String, value: String, onChange: (String) -> Unit, audio: Boolean = false, enabled: Boolean = true) {
     val focusManager = LocalFocusManager.current
     val max = if (audio) Bitrate.MAX_AUDIO_KBPS else Bitrate.MAX_MBPS
     // Holds an over-maximum entry until editing ends; every valid entry is applied immediately.
     var text by remember(value) { mutableStateOf(value) }
     Row(Modifier.fillMaxWidth().padding(vertical = SettingsDimensions.bitrateVerticalPadding),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f), color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.disabledContent)
         OutlinedTextField(
             value = text,
+            enabled = enabled,
             onValueChange = { input ->
                 if (input.all { it.isDigit() } &&
                     (if (audio) Bitrate.isValidAudio(input) else Bitrate.isValid(input))) {
@@ -128,7 +131,10 @@ fun RecordingBitrateRow(label: String, value: String, onChange: (String) -> Unit
                     text = input
                 }
             },
-            placeholder = { Text(stringResource(R.string.ui_auto), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            placeholder = {
+                Text(stringResource(R.string.ui_auto), color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.disabledContent)
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.End),

@@ -29,8 +29,6 @@ internal object CameraDimensions {
 
 /** Existing UI dimensions, grouped by their visual purpose. */
 internal object CompatibilityDimensions {
-    /** Shorter than Material's 48dp so the tab labels sit as close to the heading as other screens' content. */
-    val tabHeight = 40.dp
     val loadingPadding = 24.dp
     val loadingGap = 16.dp
     val progressTopPadding = 12.dp
@@ -83,6 +81,10 @@ internal object SettingsDimensions {
     val presetActionHorizontalPadding = 4.dp
     val dividerVerticalPadding = 16.dp
     val sectionTitleBottomPadding = 8.dp
+    val commonBottomPadding = 8.dp
+    val captureTypeVerticalPadding = 12.dp
+    val captureTypeItemMinWidth = 96.dp
+    val captureTypeItemHeight = 40.dp
 }
 
 /** Page heading shared by settings, compatibility, and diagnostics. */
@@ -91,6 +93,8 @@ internal object HeadingDimensions {
     val height = 48.dp
     /** How far the bar's empty top edge reaches into the cutout inset; the title itself still starts below the cutout. */
     val cutoutOverlap = 10.dp
+    /** Shorter than Material's 48dp so the tab labels sit as close to the heading as other screens' content. */
+    val tabHeight = 40.dp
     val contentGap = 8.dp
 }
 

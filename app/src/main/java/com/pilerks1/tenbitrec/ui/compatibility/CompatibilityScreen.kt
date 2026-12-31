@@ -20,20 +20,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +58,7 @@ import com.pilerks1.tenbitrec.data.compatibility.CompatibilityTable
 import com.pilerks1.tenbitrec.data.compatibility.EngineReportState
 import com.pilerks1.tenbitrec.ui.ChoiceRow
 import com.pilerks1.tenbitrec.ui.HeadingIconButton
+import com.pilerks1.tenbitrec.ui.TabbedPages
 import com.pilerks1.tenbitrec.ui.TitledScreen
 import com.pilerks1.tenbitrec.ui.camera.SystemUiManagement
 import com.pilerks1.tenbitrec.ui.style.AppColors
@@ -80,14 +79,15 @@ fun CompatibilityScreen(
 ) {
     SystemUiManagement()
     BackHandler { onNavigateBack() }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState { TAB_COUNT }
+    val isRawTab = pagerState.currentPage == RAW_TAB
     TitledScreen(
         title = stringResource(R.string.ui_device_compatibility),
         onNavigateUp = onNavigateUp,
         actions = {
-            if (hardwareEnabled && state.ready && !(tab == RAW_TAB && engineState.loading)) {
+            if (hardwareEnabled && state.ready && !(isRawTab && engineState.loading)) {
                 HeadingIconButton(Icons.Default.Refresh, stringResource(R.string.ui_refresh),
-                    if (tab == RAW_TAB) onRefreshEngine else onRefresh)
+                    if (isRawTab) onRefreshEngine else onRefresh)
             }
         }
     ) { padding ->
@@ -105,15 +105,13 @@ fun CompatibilityScreen(
                 }
                 state.report != null -> {
                     val report = state.report
-                    PrimaryTabRow(selectedTabIndex = tab) {
-                        Tab(selected = tab == 0, onClick = { tab = 0 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camerax)) })
-                        Tab(selected = tab == 1, onClick = { tab = 1 }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_camera2)) })
-                        Tab(selected = tab == RAW_TAB, onClick = { tab = RAW_TAB }, modifier = Modifier.height(CompatibilityDimensions.tabHeight), text = { Text(stringResource(R.string.ui_raw)) })
-                    }
-                    when (tab) {
-                        0 -> CameraXReport(report)
-                        1 -> ReportTables(report.camera2)
-                        else -> EngineReport(engineState, onOpenEngine)
+                    val tabs = listOf(stringResource(R.string.ui_camerax), stringResource(R.string.ui_camera2), stringResource(R.string.ui_raw))
+                    TabbedPages(pagerState, tabs) { page ->
+                        when (page) {
+                            0 -> CameraXReport(report)
+                            1 -> ReportTables(report.camera2)
+                            else -> EngineReport(engineState, isOpen = pagerState.settledPage == RAW_TAB, onOpenEngine)
+                        }
                     }
                 }
             }
@@ -128,9 +126,10 @@ private fun ReportTables(tables: List<CompatibilityTable>, fillColumns: IntRange
     contentPadding = PaddingValues(CompatibilityDimensions.screenPadding), verticalArrangement = Arrangement.spacedBy(CompatibilityDimensions.sectionGap)
 ) { items(tables) { ReportTable(it, fillWidth = it.columns.size in fillColumns) } }
 
+/** Loads once [isOpen], so a swipe that only peeks at the page starts nothing. */
 @Composable
-private fun EngineReport(state: EngineReportState, onOpen: () -> Unit) {
-    LaunchedEffect(Unit) { onOpen() }
+private fun EngineReport(state: EngineReportState, isOpen: Boolean, onOpen: () -> Unit) {
+    LaunchedEffect(isOpen) { if (isOpen) onOpen() }
     if (state.tables != null) ReportTables(state.tables, fillColumns = 2..3) else {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
@@ -226,6 +225,7 @@ private fun KeyRow(symbol: String, color: Color, meaning: String) = Row {
     Text(meaning, style = MaterialTheme.typography.bodySmall)
 }
 
+private const val TAB_COUNT = 3
 private const val RAW_TAB = 2
 private const val PREVIEW_VIDEO_LABEL = "P+V"
 private const val VIDEO_LABEL = "V"

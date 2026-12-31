@@ -28,6 +28,7 @@ import com.pilerks1.tenbitrec.ui.camera.controls.ManualResetButton
 import com.pilerks1.tenbitrec.ui.camera.controls.PrimaryCameraActions
 import com.pilerks1.tenbitrec.ui.camera.controls.SecondaryControlsRail
 import com.pilerks1.tenbitrec.ui.camera.controls.availableControlPanels
+import com.pilerks1.tenbitrec.ui.camera.controls.primaryActions
 import com.pilerks1.tenbitrec.ui.camera.controls.slider.rememberSliderPaneSizing
 import com.pilerks1.tenbitrec.ui.camera.layout.CameraSlotsLayout
 import com.pilerks1.tenbitrec.ui.camera.layout.EdgeInsets
@@ -82,6 +83,7 @@ internal fun CameraScreen(
                 showManualReset = uiState.manualControlsState.hasManualSliderOverride,
                 showLowLightBoost = uiState.isLowLightBoostActive,
                 secondaryButtonCount = controlPanels.size,
+                primaryActionsLengthDp = uiState.primaryActions().sumOf { it.sizeDp.toDouble() }.toFloat(),
                 cutoutInsets = contentCutoutInsets,
                 panelThickness = { axis ->
                     PanelThicknessSpec(
@@ -131,9 +133,7 @@ internal fun CameraScreen(
                 },
                 primaryActions = { layoutSpec ->
                     PrimaryCameraActions(
-                        isRecording = uiState.isRecording,
-                        isPaused = uiState.isPaused,
-                        recordEnabled = uiState.isCameraReady && uiState.arePresetsInitialized && !uiState.isPresetBusy,
+                        state = uiState,
                         onEvent = actions.onEvent,
                         axis = layoutSpec.axis,
                         modifier = Modifier.fillMaxSize()

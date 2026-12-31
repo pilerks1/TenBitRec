@@ -8,7 +8,7 @@ The color architecture for RAW photos and video: how sensor values flow from mos
 
 - **Day 1 goal:** the smallest photo-only pipeline that produces a valid image **and** becomes the permanent highest-performance, lowest-quality baseline path — inside the real domain/pass architecture so future algorithms slot in without changing the frame loop, contract, or scheduler.
 - **Industry specs:** follow DNG, BT.709, BT.2020, BT.2100, BT.2408, ST 2084, Apple Log, and later ACES / AgX. Clean-room implementations only (no GPL code).
-- **Shared look:** photos and video run the same pass functions and curve math. Preview stays ISP-rendered ([preview.md](preview.md)).
+- **Shared math:** photos and video run the same pass functions and curve math, each with its own settings, so equal settings look the same. Preview stays ISP-rendered ([preview.md](preview.md)).
 - **Output primaries:** **BT.709** (D65) for BT.709 (SDR); **BT.2020** (D65) for HLG, PQ, and Apple Log. Monochrome / non-Bayer sensors are excluded in the first version.
 - **Curves:** RAW mode uses only curve-based `GammaSettings` (`BT.709`, `HLG`, `PQ`, `Apple Log`; no `AUTO`/`FAST`/`HIGH_QUALITY`). **BT.709 exists**; HLG, PQ, and Apple Log follow next (10-bit+ only for HDR/Log; 8-bit is SDR only). Curves are evaluated analytically in `fp32` in Slang (no LUT). The CameraX video mode keeps its own Kotlin versions (`TonemapCurves`, `PqReferenceOotf`), which make the points the ISP applies, so each curve exists twice: Kotlin and Slang. Both use the same constants and formulas, and a change to one is made to the other in the same change. The engine's C++ holds no curve, only the per-photo values a shader needs: the exposure scale, and for PQ the source and target peaks and the BT.2390 knee.
 

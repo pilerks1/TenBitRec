@@ -36,6 +36,7 @@ data class PanelThicknessSpec(
 fun CameraSlotsLayout(
     aspectRatio: RecordingAspectRatio,
     secondaryButtonCount: Int,
+    primaryActionsLengthDp: Float,
     cutoutInsets: EdgeInsets,
     panelThickness: (AxisSpec) -> PanelThicknessSpec,
     statsSize: (axis: AxisSpec, maxWidth: Int, maxHeight: Int) -> IntSize,
@@ -73,6 +74,7 @@ fun CameraSlotsLayout(
                 density = density,
                 aspectRatio = aspectRatio,
                 secondaryButtonCount = secondaryButtonCount,
+                primaryActionsLengthPx = primaryActionsLengthDp * density,
                 statsWidthPx = statsWidth,
                 statsHeightPx = statsHeight,
                 activePanelThicknessPx = panelThicknessSpec.activeThicknessPx,

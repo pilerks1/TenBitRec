@@ -5,6 +5,8 @@ import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
+import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.Resolution
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
@@ -19,7 +21,9 @@ data class CameraPreset(
     val settings: PresetSettings,
     val saveStorageLocation: Boolean,
     val recording: PresetRecordingControls?,
-    val storageUri: String?
+    val storageUri: String?,
+    /** Null when the preset has no RAW folders, which leaves the current ones; a missing type is the default folder. */
+    val rawStorageUris: Map<RawCaptureType, String>?
 ) {
     val saveRecordingOptions: Boolean get() = recording != null
 }
@@ -39,7 +43,8 @@ data class PresetSettings(
     val isCompatibilityFilterEnabled: Boolean,
     val gammaSettings: GammaSettings,
     val previewSettings: PreviewSettings,
-    val camera2Settings: Camera2Settings
+    val camera2Settings: Camera2Settings,
+    val rawSettings: RawSettings
 )
 
 data class PresetRecordingControls(

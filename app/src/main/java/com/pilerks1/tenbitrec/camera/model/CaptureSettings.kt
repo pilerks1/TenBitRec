@@ -10,6 +10,9 @@ interface StorageIdentified {
 inline fun <reified T> fromStorageId(value: String?): T? where T : Enum<T>, T : StorageIdentified =
     enumValues<T>().firstOrNull { it.storageId == value }
 
+/** Which pipeline the camera screen shows: the CameraX video mode, or RAW photo and video. */
+enum class CaptureMode { CAMERAX, RAW }
+
 /**
  * Everything that determines the bound CameraX session, independent of screen state.
  * [manualFpsRange] is non-null only while FPS is manual, in which case [fps] is not requested.

@@ -88,6 +88,9 @@ internal class CameraSettingsController(
                 )
             }
 
+            // RAW mode has no camera session yet, so nothing is bound from these.
+            is CameraUiEvent.SetRawSettings -> updatePresentation { it.copy(rawSettings = event.settings) }
+
             is CameraUiEvent.SetWaitToLockAe -> updatePresentation {
                 it.copy(isWaitToLockAeEnabled = event.enabled)
             }
@@ -113,7 +116,7 @@ internal class CameraSettingsController(
                 uiState.update { it.copy(useDynamicColor = event.enabled) }
             }
 
-            // Active recording destination remains global; presets may optionally restore it.
+            // Active destinations remain global; presets may optionally restore them.
             is CameraUiEvent.SetStorageUri -> {
                 try {
                     val uri = event.uri.toUri()
@@ -123,9 +126,14 @@ internal class CameraSettingsController(
                     return
                 }
 
-                preferencesManager.storageUri = event.uri
-                statsManager.updateStorageUri(event.uri)
-                uiState.update { it.copy(storageUri = event.uri) }
+                if (event.rawType == null) {
+                    preferencesManager.storageUri = event.uri
+                    statsManager.updateStorageUri(event.uri)
+                    uiState.update { it.copy(storageUri = event.uri) }
+                } else {
+                    uiState.update { it.copy(rawStorageUris = it.rawStorageUris + (event.rawType to event.uri)) }
+                    preferencesManager.rawStorageUris = uiState.value.rawStorageUris
+                }
             }
         }
     }

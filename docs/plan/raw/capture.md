@@ -62,7 +62,7 @@ digital gain = total ISO ÷ rawIso(requested ISO)
 
 ## Processing controls
 
-The Camera2 mode settings (`Camera2Settings`) are sent as the user chose them. Sharpening and noise reduction change only the preview. With Shading Correction off, Android reports a shading map of all ones, so photos and video get no shading correction either.
+RAW mode sends two of its settings as the user chose them: the autofocus override and optical stabilization (`LENS_OPTICAL_STABILIZATION_MODE`). There is no digital stabilization of the preview or the video. The CameraX video mode's other Camera2 overrides aren't offered, because sharpening and noise reduction would change only the preview. Shading correction is never turned off: Android would then report a shading map of all ones. The Lens Shading setting turns the engine's correction off instead.
 
 ## Tap to meter
 

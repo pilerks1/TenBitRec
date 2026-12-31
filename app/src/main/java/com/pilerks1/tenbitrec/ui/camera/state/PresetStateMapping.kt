@@ -15,6 +15,7 @@ internal fun CameraUiState.toPreset(id: String, name: String) = CameraPreset(
     name = name,
     saveStorageLocation = saveStorageLocation,
     storageUri = storageUri.takeIf { saveStorageLocation },
+    rawStorageUris = rawStorageUris.takeIf { saveStorageLocation },
     settings = PresetSettings(
         videoCodec = videoCodec,
         audioCodec = audioCodec,
@@ -30,7 +31,8 @@ internal fun CameraUiState.toPreset(id: String, name: String) = CameraPreset(
         isCompatibilityFilterEnabled = isCompatibilityFilterEnabled,
         gammaSettings = gammaSettings,
         previewSettings = previewSettings,
-        camera2Settings = camera2Settings
+        camera2Settings = camera2Settings,
+        rawSettings = rawSettings
     ),
     recording = if (!saveRecordingOptions) null else PresetRecordingControls(
         selectedFps = selectedFps,
@@ -62,6 +64,7 @@ internal fun CameraUiState.withPreset(preset: CameraPreset): CameraUiState {
         gammaSettings = settings.gammaSettings,
         previewSettings = settings.previewSettings,
         camera2Settings = settings.camera2Settings.reconcile(cameraCapabilities?.camera2Modes),
+        rawSettings = settings.rawSettings.reconcile(cameraCapabilities?.camera2Modes),
         zoomState = zoomState.copy(ratio = recording?.zoomRatio ?: zoomState.ratio),
         selectedFps = recording?.selectedFps ?: selectedFps,
         selectedResolution = recording?.selectedResolution ?: selectedResolution,

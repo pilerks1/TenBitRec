@@ -136,7 +136,28 @@ private fun greyDetent(settings: GammaSettings): Float =
 
 @Composable
 private fun ContrastCurveControls(settings: GammaSettings, onChange: (GammaSettings) -> Unit) {
-    val isPq = settings.curve == GammaCurve.PQ
+    CurveLevelSliders(settings, onChange)
+    Spacer(Modifier.height(SettingsDimensions.smallGap))
+    HdrSettingsSwitchRow(
+        label = stringResource(R.string.ui_skew_tonemap_points),
+        description = stringResource(R.string.ui_skew_tonemap_points_description),
+        checked = settings.isSkewTonemapPointsEnabled,
+        onCheckedChange = { onChange(settings.copy(isSkewTonemapPointsEnabled = it)) }
+    )
+    if (settings.curve == GammaCurve.PQ) {
+        Spacer(Modifier.height(SettingsDimensions.smallGap))
+        HdrSettingsSwitchRow(
+            label = stringResource(R.string.ui_use_bt2390),
+            description = stringResource(R.string.ui_use_bt2390_description),
+            checked = settings.isBt2390Enabled,
+            onCheckedChange = { onChange(settings.copy(isBt2390Enabled = it)) }
+        )
+    }
+}
+
+/** The curve's grey point, and max brightness for PQ. */
+@Composable
+internal fun CurveLevelSliders(settings: GammaSettings, onChange: (GammaSettings) -> Unit) {
     val greyDetents = listOf(greyDetent(settings))
     Spacer(Modifier.height(SettingsDimensions.smallGap))
     HdrSettingsSliderRow(
@@ -148,7 +169,7 @@ private fun ContrastCurveControls(settings: GammaSettings, onChange: (GammaSetti
         },
         marks = aeGreyScale.marks(greyDetents)
     )
-    if (isPq) {
+    if (settings.curve == GammaCurve.PQ) {
         Spacer(Modifier.height(SettingsDimensions.smallGap))
         HdrSettingsSliderRow(
             label = stringResource(R.string.ui_max_brightness),
@@ -158,22 +179,6 @@ private fun ContrastCurveControls(settings: GammaSettings, onChange: (GammaSetti
                 onChange(settings.copy(maxBrightnessNits = maxBrightnessScale.snappedValue(it, MAX_BRIGHTNESS_DETENTS)))
             },
             marks = maxBrightnessScale.marks(MAX_BRIGHTNESS_DETENTS)
-        )
-    }
-    Spacer(Modifier.height(SettingsDimensions.smallGap))
-    HdrSettingsSwitchRow(
-        label = stringResource(R.string.ui_skew_tonemap_points),
-        description = stringResource(R.string.ui_skew_tonemap_points_description),
-        checked = settings.isSkewTonemapPointsEnabled,
-        onCheckedChange = { onChange(settings.copy(isSkewTonemapPointsEnabled = it)) }
-    )
-    if (isPq) {
-        Spacer(Modifier.height(SettingsDimensions.smallGap))
-        HdrSettingsSwitchRow(
-            label = stringResource(R.string.ui_use_bt2390),
-            description = stringResource(R.string.ui_use_bt2390_description),
-            checked = settings.isBt2390Enabled,
-            onCheckedChange = { onChange(settings.copy(isBt2390Enabled = it)) }
         )
     }
 }

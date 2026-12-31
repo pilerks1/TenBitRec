@@ -2,17 +2,16 @@ package com.pilerks1.tenbitrec.ui.camera.layout
 
 import com.pilerks1.tenbitrec.ui.style.CameraDimensions
 
+/** Centers a group of [groupLength] pixels along the control edge. */
 internal fun primaryActions(
     preview: LayoutRect,
     expandedPanel: LayoutRect,
     axis: AxisSpec,
-    density: Float
+    density: Float,
+    groupLength: Float
 ): LayoutRect {
     val inset = CameraDimensions.PRIMARY_ACTION_INSET_DP * density
-    val recordSize = CameraDimensions.RECORD_BUTTON_DP * density
-    val secondarySize = CameraDimensions.SECONDARY_ACTION_DP * density
-    val crossSize = maxOf(recordSize, secondarySize)
-    val groupLength = recordSize + secondarySize
+    val crossSize = CameraDimensions.RECORD_BUTTON_DP * density
     val trailingBoundary = trailingBoundary(preview, expandedPanel, axis)
     return if (axis.usesVerticalTrack) {
         val top = preview.top + (preview.height - groupLength) / 2f

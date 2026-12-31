@@ -3,10 +3,13 @@ package com.pilerks1.tenbitrec.ui.camera.state
 import android.util.Range
 import androidx.camera.core.MeteringPoint
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.MeteringAnchor
 import com.pilerks1.tenbitrec.camera.model.MeteringMode
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
+import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.ui.camera.controls.CameraControlPanel
 
@@ -35,6 +38,8 @@ sealed interface CameraUiEvent {
 
     data object ToggleRecording : CameraUiEvent
     data object TogglePause : CameraUiEvent
+    data object TakePhoto : BlockedWhileRecording
+    data object ToggleCaptureMode : BlockedWhileRecording
     data object CycleFps : SettingsEvent
     data object CycleResolution : SettingsEvent
     data object CycleAspectRatio : SettingsEvent
@@ -67,11 +72,15 @@ sealed interface CameraUiEvent {
     data class SetExtendManualRanges(val enabled: Boolean) : SettingsEvent
     data class SetWaitToLockAe(val enabled: Boolean) : SettingsEvent
 
+    // RAW mode Event
+    data class SetRawSettings(val settings: RawSettings) : SettingsEvent
+
     // Compatibility Event
     data class SetCompatibilityFilter(val enabled: Boolean) : SettingsEvent
 
     // Storage Event
-    data class SetStorageUri(val uri: String) : SettingsEvent, BlockedWhileRecording
+    /** A null [rawType] sets the CameraX video mode's folder. */
+    data class SetStorageUri(val uri: String, val rawType: RawCaptureType? = null) : SettingsEvent, BlockedWhileRecording
 
     data class StartMetering(
         val point: MeteringPoint,
@@ -83,4 +92,6 @@ sealed interface CameraUiEvent {
     data class CancelMetering(val generation: Long) : CameraUiEvent
     data object OpenSettings : BlockedWhileRecording
     data object CloseSettings : CameraUiEvent
+    data class SetSettingsTab(val tab: CaptureMode) : CameraUiEvent
+    data class SetRawSettingsType(val type: RawCaptureType) : CameraUiEvent
 }

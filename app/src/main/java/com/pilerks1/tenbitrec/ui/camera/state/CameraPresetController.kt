@@ -1,6 +1,7 @@
 package com.pilerks1.tenbitrec.ui.camera.state
 
 import com.pilerks1.tenbitrec.camera.camerax.CameraControlCoordinator
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import com.pilerks1.tenbitrec.data.diagnostics.ErrorReporter
 import com.pilerks1.tenbitrec.data.diagnostics.IssueCode
 import com.pilerks1.tenbitrec.data.presets.CameraPreset
@@ -174,16 +175,29 @@ internal class CameraPresetController(
 
     private suspend fun applyPresetDestination(preset: CameraPreset) {
         if (preset.saveStorageLocation) {
-            val saved = preset.storageUri
-            val usable = saved?.let { recordingStorage.checkPresetDestination(it) } ?: Result.success(true)
-            if (usable.getOrDefault(false)) {
-                uiState.update { it.copy(storageUri = saved) }
-                preferencesManager.storageUri = saved
-            } else {
-                reporter.report(IssueCode.PRESET_FOLDER, "applyPreset", usable.exceptionOrNull(),
-                    mapOf("recovery" to "current folder kept"))
+            if (isUsableDestination(preset.storageUri)) {
+                uiState.update { it.copy(storageUri = preset.storageUri) }
+                preferencesManager.storageUri = preset.storageUri
+            }
+            preset.rawStorageUris?.let { saved ->
+                RawCaptureType.entries.filter { isUsableDestination(saved[it]) }.forEach { type ->
+                    val uri = saved[type]
+                    uiState.update {
+                        it.copy(rawStorageUris = if (uri == null) it.rawStorageUris - type else it.rawStorageUris + (type to uri))
+                    }
+                }
+                preferencesManager.rawStorageUris = uiState.value.rawStorageUris
             }
         }
         statsManager.updateStorageUri(uiState.value.storageUri)
+    }
+
+    /** Null is the default folder. An unusable folder is reported, and the current one stays. */
+    private suspend fun isUsableDestination(uri: String?): Boolean {
+        val usable = uri?.let { recordingStorage.checkPresetDestination(it) } ?: Result.success(true)
+        if (usable.getOrDefault(false)) return true
+        reporter.report(IssueCode.PRESET_FOLDER, "applyPreset", usable.exceptionOrNull(),
+            mapOf("recovery" to "current folder kept"))
+        return false
     }
 }

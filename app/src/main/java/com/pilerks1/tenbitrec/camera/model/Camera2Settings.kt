@@ -30,7 +30,11 @@ enum class Camera2Control(
     SHADING_MODE(CaptureRequest.SHADING_MODE, CameraCharacteristics.SHADING_AVAILABLE_MODES, "Shading Correction")
 }
 
-data class Camera2ModeOverride(val enabled: Boolean = false, val mode: Int? = null)
+data class Camera2ModeOverride(val enabled: Boolean = false, val mode: Int? = null) {
+    /** Keeps a reported mode; otherwise turns off with the first reported mode preselected. */
+    fun reconcile(modes: List<Int>): Camera2ModeOverride =
+        if (mode != null && mode in modes) this else Camera2ModeOverride(mode = modes.firstOrNull())
+}
 
 data class Camera2Settings(
     val overrides: Map<Camera2Control, Camera2ModeOverride> = emptyMap()
@@ -47,10 +51,7 @@ data class Camera2Settings(
         capabilities ?: return this // Preserve saved choices until discovery completes.
         val available = capabilities.modes
         return copy(overrides = Camera2Control.entries.associateWith { control ->
-            val current = get(control)
-            val modes = available[control].orEmpty()
-            if (current.mode != null && current.mode in modes) current
-            else Camera2ModeOverride(mode = modes.firstOrNull())
+            get(control).reconcile(available[control].orEmpty())
         })
     }
 }

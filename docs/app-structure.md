@@ -60,6 +60,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Root navigation (private `AppScreen` enum), permission message | `ui/AppContent.kt` |
 | Shared choice row/dropdown used by settings and compatibility | `ui/ChoiceDropdown.kt` |
 | Shared page heading (pinned top bar with back button) used by settings, compatibility, and diagnostics | `ui/TitledScreen.kt` |
+| Shared swipeable tabs used by settings and compatibility | `ui/TabbedPages.kt` |
 | Theme, colors, dimensions, explicit typography | `ui/style/` (`AppTheme`, `UiDimensions`, `UiTextStyles`) |
 | Camera lifecycle/ViewModel integration and rendering | `ui/camera/CameraRoute.kt`, `CameraScreen.kt` |
 | Orientation, rotation, brightness, system UI, screen timeout effects | `ui/camera/CameraWindowEffects.kt` |
@@ -71,9 +72,9 @@ Update the doc that owns an area when you move files or change its ownership, fl
 | Preview surface and gestures | `ui/camera/preview/` |
 | Orientation-aware layout geometry and slot layout | `ui/camera/layout/` |
 | Statistics rail and its presentation model | `ui/camera/stats/` |
-| Settings screen and sections | `ui/camera/settings/` |
+| Settings screen, its common block, CameraX and RAW tabs, and their sections | `ui/camera/settings/` |
 | Compatibility screen/ViewModel; diagnostics host, history, and error dialog | `ui/compatibility/`, `ui/diagnostics/` |
-| Shared capability, capture, recording, control, zoom, metering, gamma, low-light, and Camera2-mode models; bitrate validation; measurement formatting | `camera/model/` |
+| Shared capability, capture, recording, control, zoom, metering, gamma, low-light, Camera2-mode, and RAW settings models; bitrate validation; measurement formatting | `camera/model/` |
 | Camera2 catalog, capabilities, request compiler/overrides, frame metadata, tonemaps, fixed FPS | `camera/camera2/` |
 | CameraX session, control coordination, request backend, use-case configuration, metering, recording | `camera/camerax/` |
 | Native engine access: library loading, the engine wrapper, the GPU description | `camera/processing/` |
@@ -89,7 +90,7 @@ Update the doc that owns an area when you move files or change its ownership, fl
 ### Grouping conventions
 
 - Related declarations share a subject file. `CameraUiState.kt` includes `CameraActions` and manual-state helpers. `CameraControlPanel.kt` holds the panel enum and its availability function. `CameraLayoutGeometry.kt` holds the layout specification types. `CaptureSettings.kt` groups the capture, preview, resolution, and aspect-ratio types. `RecordingSettings.kt` groups the recording-option, color, and bitrate types. `GammaSettings.kt` includes the gamma curve. `RecordingSettingsSections.kt` holds the video, color, and audio sections and their shared codec/bitrate rows. `CameraViewModelFactory.kt` holds `createCameraViewModel`. `TelemetryModels.kt` holds all telemetry models. `CameraFrameMetadata.kt` holds `CameraResultReader`.
-- Persisted document formats are `<Type>Codec` objects with `encode`/`decode`: `PresetCodec`, `CompatibilityReportCodec`, and `IssueRecordCodec`. Shared JSON extensions live in `data/storage/DocumentJson.kt`.
+- Persisted document formats are `<Type>Codec` objects with `encode`/`decode`: `PresetCodec`, `CompatibilityReportCodec`, and `IssueRecordCodec`. `RawSettingsCodec` writes the preset's `raw` section, and `PresetFields` holds the reading rules both preset codecs use. Shared JSON extensions live in `data/storage/DocumentJson.kt`.
 - The app's setting defaults are those of `CameraUiState`, including the model defaults it composes (such as `GammaSettings()`). `defaultPreset()` in `PresetStateMapping.kt` builds the Default preset from them, with Save Recording Options on, and the factory hands it to `PresetManager`. Preset types declare no defaults.
 - `PresetCodec` requires only the schema version, id, and name. A missing or invalid value takes the Default preset's value; linked values (a manual toggle and its value) fall back together; unknown keys are ignored. Loading or restoring a preset reports replaced field names as `PRESET_UPGRADED`; listing does not. Saving rewrites the whole document, so never reuse a key with a new meaning: add a new key. Device support is reconciled after loading, not in the codec.
 - Persisted enums that implement `StorageIdentified` are stored by `storageId`. Others, including `GammaMode`, `GammaPreset`, `Camera2Control`, `CompatibilityStatus`, `IssueCode`, and `IssueCause`, are stored by constant name. Neither form of identifier may change.
@@ -108,6 +109,22 @@ Update the doc that owns an area when you move files or change its ownership, fl
 
 The CameraX session flow is in [camera-control.md](camera-control.md#session-flow).
 
+## RAW mode UI
+
+RAW mode's buttons and settings exist; its camera session, capture and connection to the engine don't ([plan/raw/design.md](plan/raw/design.md)).
+
+- **Offered** by `CameraRuntime.offersRawMode`: debug builds and the UI testbed. Release builds show no RAW button and no RAW settings.
+- **Mode.** `CameraUiState.captureMode` starts as CameraX on every launch and isn't saved. In RAW mode the CameraX preview keeps running, the rails and sliders still control it with the same values, and record and photo are disabled (`isRawCaptureAvailable`, which only the testbed sets).
+- **Buttons** (`PrimaryCameraActions.kt`), left to right in portrait and bottom to top in landscape, always centered as a group: Settings, Record, RAW; in RAW mode Settings, Record, Photo, CAX; while recording Pause and Stop.
+- **Settings** shows each setting once, at the level it applies to, and opens on the active mode's tab. Changing tabs never changes the mode.
+  - Above the CameraX and RAW tabs: the preset and the buttons to the compatibility and diagnostics screens. This block scrolls away before the page does, and the tabs stay (`CollapsingHeaderLayout`).
+  - In RAW, first what photo and video share: preview and camera. Then the Photo and Video buttons, which pin under the tabs once scrolled past, and below them that type's algorithms, color, output and storage location. Swiping there switches between the two, and from Photo on to CameraX.
+  - Filter Incompatible Settings is only on the CameraX tab. A grayed RAW row shows no description.
+- **`RawSettings`** (`camera/model/RawSettings.kt`) holds one set of camera values (RAW format, optical stabilization, autofocus, Wait to Lock AE), because photos and video share one session, and a separate `RawPipeline` for each: algorithms, color space, tone mapping and curve. `RawStep` lists the steps in pipeline order with their `RawAlgorithm` choices. A required step has no switch; turning any other off will skip it. `isBuilt` and `BUILT_RAW_CURVES` say what the engine has a shader for; the rest is grayed. The photo and video outputs are fixed and grayed until their encoders exist.
+- Nothing reads these values yet. They are saved in presets under `raw`, except what can't be changed. A saved algorithm or curve that isn't built takes the default.
+- White balance has no row, because the WB and TINT controls own it. Display options are the CameraX tab's own values.
+- **Storage.** CameraX video, RAW photos and RAW video each have their own folder, kept in `AppPreferences` and starting at the default one, so photos can stay on the phone while video goes to an external drive. Save Storage Location puts all three in the preset. A preset without RAW folders leaves the current ones.
+
 ## Build variants and UI testbed
 
 Main defines the `CameraRuntime` contract and `RealCameraRuntime`. Debug and release each provide `ui/camera/CameraRuntimeProvider.kt`:
@@ -121,7 +138,7 @@ The runtime is screen-development infrastructure, not a camera-backend interface
 adb shell am start -n com.pilerks1.tenbitrec/.MainActivity --ez ui_testbed true
 ```
 
-Launch a fresh process when changing the flag. The testbed shows layout only. Validate camera behavior on the Samsung S24 / Android 17.
+Launch a fresh process when changing the flag. The testbed shows layout only: record and pause change the buttons without recording anything. Validate camera behavior on the Samsung S24 / Android 17.
 
 ## Settings and compatibility policy
 
@@ -144,6 +161,7 @@ What the compatibility screen reports today. The planned entries, tests and came
 
 - **Code:** `data/compatibility/`: `CompatibilityScanner` (runs the scan), `CompatibilityRepository` (the one shared report and its state, one scan at a time, created by `TenBitRecApplication`), `CompatibilityFilter` (lookups for settings), `Camera2ReportCollector` (Camera2 tables), `EngineReportCollector` (RAW tab tables, with Vulkan's names in `VulkanFormatting`), `CompatibilityReport` (model), `CompatibilityReportCodec` (saved JSON). `ui/compatibility/`: `CompatibilityScreen`, `CompatibilityScanProgress` (shared progress and the required-scan dialog), and `CompatibilityViewModel`. `ui/camera/state/CompatibilityRules.kt` applies the filter to the camera settings.
 - **What it scans:** the default back camera (logical), with capability queries only. Constructing a use case never attaches it to a camera, and no camera is opened. The report is saved with its environment key and times; the screen shows neither. Raise `SCAN_RULES_VERSION` in `CompatibilityScanner` when changed scan code could give the same phone different results or table text.
+- **Tabs** are swiped or tapped. A table wider than the screen scrolls first, and the swipe changes the tab at its end.
 - **CameraX tab:**
   - A key, then the recording combination grid (aspect ratio, codec, stabilization, resolution, color, frame rate) and the AE boost status:
 
@@ -161,7 +179,7 @@ What the compatibility screen reports today. The planned entries, tests and came
   - Tables: Capabilities (stabilization type: optical, digital, both, or none; AE Boost), Video Codecs, Audio Codecs, Environment.
 - **Camera2 tab:** Hardware, Exposure, Ranges, Processing, Dynamic Range Profiles, Metering, and Preview (dynamic ranges and frame rates, from CameraX queries).
 - **RAW tab:** Engine Support (whether the GPU meets the engine's baseline, or the first missing part), GPU, Compute Limits, Queue Families, Features, Cooperative Matrix Types (when there are any), Image Formats (what the GPU can do with each format the shaders use or an encoder takes, not what the encoders accept), Memory, GPU Memory Heaps and Types, Shader Test (every pipeline builds on this driver, the time without a cache, and the memory the engine's buffers use), and Vulkan Extensions.
-  - It is separate from the scan and the saved report. The tables load when the tab is first opened, stay until the app closes and are never saved, so they can't be outdated by a driver update. Refresh on this tab repeats only them.
+  - It is separate from the scan and the saved report. The tables load when the tab is first opened (a swipe has to settle on it), stay until the app closes and are never saved, so they can't be outdated by a driver update. Refresh on this tab repeats only them.
   - Nothing in the app depends on them yet, and recording never waits for them.
 
 ## Physical-device acceptance

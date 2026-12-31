@@ -129,6 +129,8 @@ object CameraCapabilitiesReader {
             supportsAeLock = supportsAeLock,
             supportsPostRawSensitivityBoost = supportsPostRawSensitivityBoost,
             supportsLowLightBoost = supportsLowLightBoost,
+            supportsOpticalStabilization = camera2Info[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
+                ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
             maxAfRegions = camera2Info[CameraCharacteristics.CONTROL_MAX_REGIONS_AF] ?: 0,
             maxAeRegions = camera2Info[CameraCharacteristics.CONTROL_MAX_REGIONS_AE] ?: 0,
             maxAwbRegions = camera2Info[CameraCharacteristics.CONTROL_MAX_REGIONS_AWB] ?: 0,

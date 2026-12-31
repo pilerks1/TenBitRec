@@ -4,6 +4,7 @@ import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraCapabilities
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
 import com.pilerks1.tenbitrec.camera.model.CameraZoomState
+import com.pilerks1.tenbitrec.camera.model.CaptureMode
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostObservation
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostPolicy
@@ -11,6 +12,8 @@ import com.pilerks1.tenbitrec.camera.model.LowLightBoostRequestState
 import com.pilerks1.tenbitrec.camera.model.LowLightBoostRuntimeState
 import com.pilerks1.tenbitrec.camera.model.PreviewOptions
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
+import com.pilerks1.tenbitrec.camera.model.RawSettings
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.RecordingOptions
 import com.pilerks1.tenbitrec.camera.model.RegionalMeteringState
@@ -56,6 +59,14 @@ data class CameraUiState(
     val lowLightBoostRequest: LowLightBoostRequestState = LowLightBoostRequestState(),
     val previewPlaceholderLabel: String? = null,
 
+    // RAW mode
+    val captureMode: CaptureMode = CaptureMode.CAMERAX,
+    /** False hides RAW mode's button and settings pages. */
+    val isRawModeOffered: Boolean = false,
+    /** False grays record and photo in RAW mode; only the UI testbed sets it until the RAW session exists. */
+    val isRawCaptureAvailable: Boolean = false,
+    val rawSettings: RawSettings = RawSettings(),
+
     // Settings / Configuration
     val selectedFps: Int = 30,
     val selectedResolution: Resolution = Resolution.FHD,
@@ -100,11 +111,19 @@ data class CameraUiState(
 
     // Storage
     val storageUri: String? = null,
+    /** RAW mode's own folders; a missing type uses the default folder. */
+    val rawStorageUris: Map<RawCaptureType, String> = emptyMap(),
 
     // UI Visibility
     val isSettingsSheetVisible: Boolean = false,
+    val settingsTab: CaptureMode = CaptureMode.CAMERAX,
+    val rawSettingsType: RawCaptureType = RawCaptureType.PHOTO,
     val isExposureTransitioning: Boolean = false
 ) {
+    val canRecord: Boolean
+        get() = isCameraReady && arePresetsInitialized && !isPresetBusy &&
+            (captureMode == CaptureMode.CAMERAX || isRawCaptureAvailable)
+
     val isLowLightBoostEligible: Boolean
         get() = cameraCapabilities?.supportsLowLightBoost == true &&
             LowLightBoostPolicy.isEligible(manualControlsState, selectedFps, previewSettings.frameRate)
@@ -149,3 +168,13 @@ internal fun ManualControlsState.resetManualSlidersToAuto(): ManualControlsState
         wbTint = null
     )
 }
+
+internal fun CameraUiState.withNextCaptureMode(): CameraUiState = when {
+    captureMode == CaptureMode.RAW -> copy(captureMode = CaptureMode.CAMERAX)
+    isRawModeOffered -> copy(captureMode = CaptureMode.RAW)
+    else -> this
+}
+
+/** Opens on the active mode's tab; settings that are still open, as after the compatibility screen, keep theirs. */
+internal fun CameraUiState.withSettingsOpened(): CameraUiState = if (isSettingsSheetVisible) this
+    else copy(isSettingsSheetVisible = true, settingsTab = captureMode)

@@ -15,6 +15,7 @@ object CameraLayoutCalculator {
         density: Float,
         aspectRatio: RecordingAspectRatio,
         secondaryButtonCount: Int,
+        primaryActionsLengthPx: Float,
         statsWidthPx: Int,
         statsHeightPx: Int,
         activePanelThicknessPx: Float,
@@ -60,6 +61,7 @@ object CameraLayoutCalculator {
                 axis = axis,
                 geometry = safeGeometry,
                 density = density,
+                primaryActionsLength = primaryActionsLengthPx,
                 preview = centerOnPrimaryAxis(
                     preview = fullSizePreview,
                     axis = axis,
@@ -73,11 +75,12 @@ object CameraLayoutCalculator {
                 axis = axis,
                 geometry = safeGeometry,
                 density = density,
+                primaryActionsLength = primaryActionsLengthPx,
                 preview = placeAtPrimaryStart(fullSizePreview, axis, safeGeometry.leadingBoundary)
             )
 
             else -> calculateShrunkLayout(
-                fullRoot, axis, density, secondaryButtonCount, orientedRatio, railsWithin(fullRoot)
+                fullRoot, axis, density, secondaryButtonCount, primaryActionsLengthPx, orientedRatio, railsWithin(fullRoot)
             ) { buttonSizeLimit -> railsWithin(fullRoot, buttonSizeLimit) }
         }
     }
@@ -87,6 +90,7 @@ object CameraLayoutCalculator {
         axis: AxisSpec,
         density: Float,
         secondaryButtonCount: Int,
+        primaryActionsLength: Float,
         orientedRatio: Float,
         preferredFullscreenGeometry: RailGeometry,
         fullscreenRails: (maximumButtonSize: Float) -> RailGeometry
@@ -107,6 +111,7 @@ object CameraLayoutCalculator {
             axis = axis,
             geometry = fullscreenGeometry,
             density = density,
+            primaryActionsLength = primaryActionsLength,
             preview = fitCentered(previewBounds, orientedRatio)
         )
     }
@@ -116,6 +121,7 @@ object CameraLayoutCalculator {
         axis: AxisSpec,
         geometry: RailGeometry,
         density: Float,
+        primaryActionsLength: Float,
         preview: LayoutRect
     ): CameraLayoutSpec = CameraLayoutSpec(
         mode = mode,
@@ -124,7 +130,7 @@ object CameraLayoutCalculator {
         stats = geometry.stats,
         secondaryControls = geometry.controls,
         expandedPanel = geometry.expandedPanel,
-        primaryActions = primaryActions(preview, geometry.expandedPanel, axis, density),
+        primaryActions = primaryActions(preview, geometry.expandedPanel, axis, density, primaryActionsLength),
         manualReset = manualReset(preview, geometry.expandedPanel, axis, density),
         lowLightBoostIndicator = lowLightBoostIndicator(preview, geometry.expandedPanel, axis, density),
         actionRail = geometry.actionRail

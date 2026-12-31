@@ -1,30 +1,17 @@
 package com.pilerks1.tenbitrec.ui.camera.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.pilerks1.tenbitrec.R
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
 import com.pilerks1.tenbitrec.camera.model.Camera2ModeCapabilities
 import com.pilerks1.tenbitrec.camera.model.Camera2ModeOverride
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.modeName
-import com.pilerks1.tenbitrec.ui.ChoiceDropdown
 import com.pilerks1.tenbitrec.ui.style.SettingsDimensions
-import com.pilerks1.tenbitrec.ui.style.disabledContent
 
 @Composable
 fun Camera2SettingsSection(
@@ -67,46 +54,28 @@ fun Camera2SettingsSection(
 }
 
 @Composable
-private fun Camera2ModeRow(
+internal fun Camera2ModeRow(
     control: Camera2Control,
     value: Camera2ModeOverride,
     modes: List<Int>,
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
-    onModeChange: (Int) -> Unit
-) {
-    val available = enabled && modes.isNotEmpty()
-    val dropdownEnabled = available && value.enabled
-    val title = control.title
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SettingsDimensions.rowGap),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = if (available) Color.Unspecified else MaterialTheme.colorScheme.disabledContent)
-            control.description?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall,
-                    color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.disabledContent)
-            }
-        }
-        Switch(
-            checked = value.enabled,
-            onCheckedChange = onEnabledChange,
-            enabled = available,
-            modifier = Modifier.semantics { contentDescription = "$title override" }
-        )
-        ChoiceDropdown(
-            value = value.mode?.let(control::modeName) ?: "—",
-            choices = modes.map { it to control.modeName(it) },
-            onSelect = onModeChange,
-            modifier = Modifier.semantics { contentDescription = "$title mode" },
-            enabled = dropdownEnabled
-        )
-    }
-}
+    onModeChange: (Int) -> Unit,
+    description: String? = control.description
+) = SwitchChoiceRow(
+    label = control.title,
+    description = description,
+    checked = value.enabled,
+    onCheckedChange = onEnabledChange,
+    value = value.mode?.let(control::modeName) ?: "—",
+    choices = modes.map { it to control.modeName(it) },
+    onSelect = onModeChange,
+    enabled = enabled && modes.isNotEmpty(),
+    switchDescription = "${control.title} override",
+    dropdownDescription = "${control.title} mode"
+)
 
-private val Camera2Control.description: String?
+internal val Camera2Control.description: String?
     get() = when (this) {
         Camera2Control.COLOR_CORRECTION_ABERRATION_MODE -> "Reduces colored fringes around edges"
         Camera2Control.CONTROL_AF_MODE -> "Autofocus priority"

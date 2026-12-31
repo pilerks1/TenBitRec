@@ -3,7 +3,6 @@ package com.pilerks1.tenbitrec.data.presets
 import android.util.Range
 import com.pilerks1.tenbitrec.camera.model.Bitrate
 import com.pilerks1.tenbitrec.camera.model.Camera2Control
-import com.pilerks1.tenbitrec.camera.model.Camera2ModeOverride
 import com.pilerks1.tenbitrec.camera.model.Camera2Settings
 import com.pilerks1.tenbitrec.camera.model.CameraControlValues
 import com.pilerks1.tenbitrec.camera.model.GammaCurve
@@ -12,9 +11,9 @@ import com.pilerks1.tenbitrec.camera.model.GammaPreset
 import com.pilerks1.tenbitrec.camera.model.GammaSettings
 import com.pilerks1.tenbitrec.camera.model.PreviewDynamicRange
 import com.pilerks1.tenbitrec.camera.model.PreviewSettings
+import com.pilerks1.tenbitrec.camera.model.RawCaptureType
 import com.pilerks1.tenbitrec.camera.model.RecordingAspectRatio
 import com.pilerks1.tenbitrec.camera.model.Resolution
-import com.pilerks1.tenbitrec.camera.model.StorageIdentified
 import com.pilerks1.tenbitrec.camera.model.VideoEncoding
 import com.pilerks1.tenbitrec.camera.model.fromStorageId
 import com.pilerks1.tenbitrec.data.storage.nullable
@@ -41,14 +40,21 @@ internal object PresetCodec {
         put("saveStorageLocation", preset.saveStorageLocation)
         put("settings", encodeSettings(preset.settings))
         preset.recording?.let { put("recording", encodeRecording(it)) }
-        if (preset.saveStorageLocation) putNullable("storageUri", preset.storageUri)
+        if (preset.saveStorageLocation) {
+            putNullable("storageUri", preset.storageUri)
+            preset.rawStorageUris?.let { uris ->
+                put("rawStorageUris", JSONObject().apply {
+                    RawCaptureType.entries.forEach { putNullable(it.storageId, uris[it]) }
+                })
+            }
+        }
     }.toString(2)
 
     /** [defaults] must include recording controls. */
     fun decode(text: String, defaults: CameraPreset): Decoded {
         val json = JSONObject(text)
         require(json.get("schemaVersion") == SCHEMA_VERSION) { "Unsupported preset version" }
-        val root = Fields(json, "", mutableListOf())
+        val root = PresetFields(json, "", mutableListOf())
         val saveRecording = root.field("saveRecordingOptions", defaults.saveRecordingOptions, JSONObject::getBoolean)
         val saveStorage = root.field("saveStorageLocation", defaults.saveStorageLocation, JSONObject::getBoolean)
         val preset = CameraPreset(
@@ -57,37 +63,18 @@ internal object PresetCodec {
             settings = decodeSettings(root.section("settings"), defaults.settings),
             saveStorageLocation = saveStorage,
             recording = if (saveRecording) decodeRecording(root.section("recording"), requireNotNull(defaults.recording)) else null,
-            storageUri = if (saveStorage) root.field("storageUri", null) { nullable(it, JSONObject::getString) } else null
+            storageUri = if (saveStorage) root.field("storageUri", null) { nullable(it, JSONObject::getString) } else null,
+            rawStorageUris = if (saveStorage) root.field("rawStorageUris", null) { key ->
+                val uris = getJSONObject(key)
+                RawCaptureType.entries.mapNotNull { type ->
+                    uris.nullable(type.storageId, JSONObject::getString)?.let { type to it }
+                }.toMap()
+            } else null
         )
         return Decoded(preset, root.replaced)
     }
 
     // --- Field reading ---
-
-    /** One JSON object of a document; failed reads take defaults and record their dotted names. */
-    private class Fields(private val json: JSONObject, private val path: String, val replaced: MutableList<String>) {
-
-        /** A missing key, wrong type, unknown identifier, or failed check takes [default]. */
-        fun <T> field(key: String, default: T, read: JSONObject.(String) -> T): T = group(key, default) { read(key) }
-
-        /** Reads linked values together; any failure replaces them all with [default]. */
-        fun <T> group(name: String, default: T, read: JSONObject.() -> T): T = try {
-            json.read()
-        } catch (_: Exception) {
-            replaced += path + name
-            default
-        }
-
-        /** A missing object is named once; its fields then take defaults without being named again. */
-        fun section(key: String): Fields {
-            val child = json.optJSONObject(key) ?: return Fields(JSONObject(), "", mutableListOf())
-                .also { replaced += path + key }
-            return Fields(child, "$path$key.", replaced)
-        }
-    }
-
-    private inline fun <reified T> JSONObject.storageId(key: String): T where T : Enum<T>, T : StorageIdentified =
-        requireNotNull(fromStorageId<T>(getString(key)))
 
     private fun JSONObject.putRange(key: String, range: Range<Int>?) =
         putNullable(key, range?.let { JSONObject().put("lower", it.lower).put("upper", it.upper) })
@@ -141,15 +128,13 @@ internal object PresetCodec {
         })
         put("camera2", JSONObject().apply {
             Camera2Control.entries.forEach { control ->
-                val override = value.camera2Settings[control]
-                put(control.name, JSONObject().put("enabled", override.enabled).apply {
-                    putNullable("mode", override.mode)
-                })
+                put(control.name, encodeModeOverride(value.camera2Settings[control]))
             }
         })
+        put("raw", RawSettingsCodec.encode(value.rawSettings))
     }
 
-    private fun decodeSettings(fields: Fields, defaults: PresetSettings) = PresetSettings(
+    private fun decodeSettings(fields: PresetFields, defaults: PresetSettings) = PresetSettings(
         videoCodec = fields.field("videoCodec", defaults.videoCodec) { nullable(it, JSONObject::getString) },
         audioCodec = fields.field("audioCodec", defaults.audioCodec) { nullable(it, JSONObject::getString) },
         audioBitrate = fields.field("audioBitrate", defaults.audioBitrate) {
@@ -180,17 +165,14 @@ internal object PresetCodec {
         },
         camera2Settings = fields.section("camera2").let { camera2 ->
             Camera2Settings(Camera2Control.entries.associateWith { control ->
-                camera2.field(control.name, defaults.camera2Settings[control]) { key ->
-                    val entry = getJSONObject(key)
-                    Camera2ModeOverride(entry.getBoolean("enabled"), entry.nullable("mode", JSONObject::getInt))
-                        .also { require(!it.enabled || it.mode != null) }
-                }
+                camera2.field(control.name, defaults.camera2Settings[control], JSONObject::modeOverride)
             })
-        }
+        },
+        rawSettings = RawSettingsCodec.decode(fields.section("raw"), defaults.rawSettings)
     )
 
     /** Each value is checked against the GammaSettings rules, so construction cannot fail. */
-    private fun decodeGamma(fields: Fields, defaults: GammaSettings): GammaSettings {
+    private fun decodeGamma(fields: PresetFields, defaults: GammaSettings): GammaSettings {
         val curve = fields.field("curve", defaults.curve) { storageId<GammaCurve>(it) }
         return GammaSettings(
             mode = fields.field("mode", defaults.mode) { GammaMode.valueOf(getString(it)) },
@@ -238,7 +220,7 @@ internal object PresetCodec {
         putRange("fpsRange", controls.fpsRange)
     }
 
-    private fun decodeRecording(fields: Fields, defaults: PresetRecordingControls): PresetRecordingControls {
+    private fun decodeRecording(fields: PresetFields, defaults: PresetRecordingControls): PresetRecordingControls {
         val controls = defaults.controls
         val iso = fields.group("iso", controls.isManualIso to controls.isoValue) {
             manual("isManualIso", "isoValue", JSONObject::getInt) { it > 0 }
